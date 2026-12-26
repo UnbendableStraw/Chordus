@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chordus</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23222'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%23ff4b3a'/%3E%3C/svg%3E">
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#141517; --panel:#1c1e21; --raise:#26292d; --line:#33373c;
+  --ink:#f1f0ec; --dim:#a9adb2; --eye:#ff4b3a; --good:#6fcf97; --warn:#f2b84b;
+  --r:10px;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",sans-serif;display:flex;flex-direction:column}
+button,select,input{font:inherit;color:inherit}
+button,select{background:var(--raise);border:1px solid var(--line);border-radius:7px;padding:5px 11px;min-height:30px;cursor:pointer}
+button:hover,select:hover{border-color:#5a6068}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:2px solid var(--eye);outline-offset:2px}
+button.quiet{background:none;border-color:transparent;color:var(--dim);padding:4px 7px}
+button.quiet:hover{color:var(--ink);background:var(--raise)}
+input[type=range]{accent-color:var(--ink);width:100%;margin:0;height:20px}
+header{display:flex;align-items:center;gap:10px;padding:10px 18px;border-bottom:1px solid var(--line)}
+h1{font-size:17px;margin:0 6px 0 0;font-weight:700;letter-spacing:-.01em;display:flex;align-items:center;gap:9px}
+h1 i{width:13px;height:13px;border-radius:50%;background:radial-gradient(circle at 50% 45%,#ffb3aa 0 18%,var(--eye) 40%,#6b120a 100%);box-shadow:0 0 10px #ff4b3a88}
+.grow{flex:1}
+.transport{display:flex;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
+#play{background:var(--eye);border-color:var(--eye);color:#1b0503;font-weight:700;min-width:178px;min-height:40px;font-size:15px}
+#play.on{background:var(--ink);border-color:var(--ink);color:#111}
+#time{font-variant-numeric:tabular-nums;font-size:22px;font-weight:600;min-width:150px}
+#time small{font-size:14px;color:var(--dim);font-weight:400}
+#msg{color:var(--dim);flex:1;min-width:180px}
+#msg.bad{color:var(--warn)}
+main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 400px}
+.left,.right{overflow:auto;min-height:0}
+.right{border-left:1px solid var(--line);background:var(--panel)}
+#stage{position:relative;padding:20px 18px 14px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;align-items:center;gap:8px;min-height:120px}
+.rowp{display:flex;gap:9px;justify-content:center;flex-wrap:wrap}
+.pod{--lv:0;--c:#888;border:0;padding:0;min-height:0;border-radius:50%;background:none;position:relative;display:grid;place-items:center;cursor:grab}
+.pod b{display:block;border-radius:50%;background:linear-gradient(#3c4046,#25282c);border:1px solid #4b5057;position:relative;overflow:hidden}
+.pod b::after{content:"";position:absolute;inset:18%;border-radius:50%;background:var(--c);opacity:calc(.12 + var(--lv)*.88);filter:blur(calc(1px + var(--lv)*3px))}
+.pod::before{content:"";position:absolute;inset:-5px;border-radius:50%;background:var(--c);opacity:calc(var(--lv)*.55);filter:blur(9px)}
+.pod.mini b{width:36px;height:36px}.pod.homepod b{width:62px;height:62px}.pod.phantom b{width:86px;height:70px;border-radius:46%}.pod.other b,.pod.mac b,.pod.appletv b{width:54px;height:54px;border-radius:30%}
+.pod.bad b{border-color:var(--warn);border-style:dashed}
+.pod.off b{opacity:.55}
+.empty{color:var(--dim);max-width:52ch;text-align:center;padding:14px}
+#lanes{position:relative;padding-bottom:40px}
+.ruler{height:22px;position:sticky;top:0;background:var(--bg);z-index:3;border-bottom:1px solid var(--line);display:grid;grid-template-columns:310px 1fr}
+.ruler canvas{width:100%;height:22px;display:block}
+.lane{display:grid;grid-template-columns:310px 1fr;border-bottom:1px solid #26292d;min-height:74px}
+.lane.drop{background:#ffffff12}
+.lane.muted .wave{opacity:.25}
+.tinfo{padding:8px 10px 8px 14px;border-left:4px solid var(--c);min-width:0}
+.tinfo .top{display:flex;align-items:center;gap:4px}
+.tinfo .nm{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.tinfo .ds{color:var(--dim);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px;align-items:center}
+.chip{background:var(--raise);border-radius:99px;font-size:12px;padding:1px 4px 1px 9px;display:inline-flex;align-items:center;gap:2px;max-width:170px}
+.chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip button{background:none;border:0;min-height:0;padding:0 5px;color:var(--dim);line-height:18px}
+.chip button:hover{color:var(--ink)}
+.chips select{font-size:12px;min-height:22px;padding:0 4px;border-radius:99px;max-width:120px;color:var(--dim)}
+.wbox{position:relative;min-width:0}
+.wave{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:crosshair}
+#head,#mark{position:absolute;top:0;bottom:0;width:0;pointer-events:none;z-index:4}
+#head{border-left:2px solid var(--eye)}
+#mark{border-left:1px dashed #ffffff66}
+.ic{min-height:26px;padding:2px 7px;font-size:12px}
+.ic.on{background:var(--ink);color:#111;border-color:var(--ink)}
+.sh{display:flex;align-items:center;gap:8px;padding:12px 16px 8px;position:sticky;top:0;background:var(--panel);z-index:2;flex-wrap:wrap}
+h2{font-size:14px;margin:0;font-weight:650}
+.sp{margin:0 12px 8px;background:var(--bg);border:1px solid var(--line);border-radius:var(--r);padding:9px 11px}
+.sp.flash{border-color:var(--eye)}
+.sp .top{display:flex;align-items:center;gap:8px}
+.dot{width:9px;height:9px;border-radius:50%;background:#565b61;flex:none}
+.dot.ready{background:var(--good)}.dot.connecting{background:var(--warn)}.dot.error{background:var(--eye)}
+.sp .nm{font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sp .kd{color:var(--dim);font-size:12.5px}
+.sp .er{color:var(--warn);font-size:12.5px;margin-top:4px}
+.sp .ctl{display:grid;grid-template-columns:52px 1fr 34px;gap:4px 8px;align-items:center;font-size:12.5px;color:var(--dim);margin-top:6px}
+.sp .ctl output{text-align:right;font-variant-numeric:tabular-nums}
+.sp .trim{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--dim);margin-top:4px}
+.sp .trim input{width:66px;background:var(--raise);border:1px solid var(--line);border-radius:6px;padding:2px 6px;text-align:right}
+.idle{display:flex;align-items:center;gap:8px;padding:5px 16px}
+.idle .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.idle .kd{color:var(--dim);font-size:12.5px}
+.note{margin:0 12px 10px;padding:10px 12px;border:1px solid var(--warn);border-radius:var(--r);font-size:13px}
+.note button{margin-top:8px}
+dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:20px;max-width:460px;width:92vw}
+dialog::backdrop{background:#000a}
+dialog h2{font-size:16px;margin-bottom:8px}
+dialog p{color:var(--dim);margin:0 0 12px}
+dialog input[type=text]{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:8px 10px;margin-bottom:10px}
+.acts{display:flex;gap:8px;justify-content:flex-end;margin-top:6px}
+#gone{position:fixed;inset:0;background:var(--bg);display:none;place-items:center;text-align:center;z-index:20;padding:30px}
+.live .ruler,.live #mark,.live #head,.live #here{display:none}
+.lane.kid .tinfo{padding-left:30px}
+.lane.kid{min-height:62px}
+.live .wave{cursor:default}
+#nowline{position:absolute;top:0;bottom:0;width:0;border-left:2px solid var(--eye);pointer-events:none;z-index:4;display:none}
+.live #nowline{display:block}
+#delayw{display:none;align-items:center;gap:7px;color:var(--dim)}
+.live #delayw{display:flex}
+@media (max-width:980px){main{grid-template-columns:1fr;overflow:auto}.left,.right{overflow:visible}.right{border-left:0;border-top:1px solid var(--line)}.lane,.ruler{grid-template-columns:210px 1fr}}
+@media (prefers-reduced-motion:reduce){.pod::before{display:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1><i aria-hidden="true"></i>Chordus</h1>
+  <select id="shows" aria-label="Show"></select>
+  <button id="imp">New show from stems…</button>
+  <span class="grow"></span>
+  <button class="quiet" id="logb">Connection log</button>
+  <button class="quiet" id="quit">Quit</button>
+</header>
+<div class="transport">
+  <button id="play">Play on speakers</button>
+  <button id="ready" title="Connects every speaker on stage and tries failed ones again, so Play starts in about two seconds">Get speakers ready</button>
+  <button id="here">Listen on this Mac</button>
+  <div id="time">0:00.0 <small>/ 0:00</small></div>
+  <div id="msg" role="status"></div>
+  <label id="delayw" title="How far the speakers are behind this Mac. More delay gives the Wi-Fi and the graphics chip more room.">Delay <select id="delay"></select></label>
+  <span style="color:var(--dim)">All volumes</span>
+  <button id="vdn" aria-label="Turn every speaker down">−</button>
+  <button id="vup" aria-label="Turn every speaker up">+</button>
+  <button id="sync" title="Clicks once a second on every speaker, for setting delays by ear">Sync check</button>
+  <button id="rel" title="Disconnect every speaker">Let speakers go</button>
+</div>
+<main>
+  <section class="left" aria-label="Tracks">
+    <div id="stage"></div>
+    <div id="lanes"></div>
+  </section>
+  <aside class="right" aria-label="Speakers">
+    <div class="sh"><h2>On stage</h2><span id="cnt" style="color:var(--dim)"></span><span class="grow"></span><button id="auto">Auto-cast</button></div>
+    <div class="sh" id="glowrow" style="padding-top:0;position:static"><label for="glow" style="color:var(--dim)">Glow</label><select id="glow" style="flex:1;min-width:0" aria-label="Sound Glow colours" title="What HomePods glow in, and how much a mini's light follows its part. Plain adds nothing for the light. Turn on Sound Glow for each HomePod in the Home app first (HomePod software 27.2 or newer)."><option value="">By voice</option><option value="strong">By voice, strong</option><option value="plain">By voice, plain</option><option value="eye">Turret red</option><option value="off">Off</option></select><button id="lights" title="Every HomePod mini lights up every two seconds, without a sound">Light check</button></div>
+    <div id="notes"></div>
+    <div id="cast"></div>
+    <div class="sh"><h2>Other speakers</h2><span class="grow"></span><button id="allm">Add all minis</button><button id="scan">Search</button><button id="addip">Add by address…</button></div>
+    <div id="rest" style="padding-bottom:30px"></div>
+  </aside>
+</main>
+<dialog id="dimp"><form method="dialog"><h2>New show from stems</h2><p>Choose one audio file per track. WAV, AIFF, FLAC, MP3 and M4A all work. They are copied into the shows folder.</p>
+  <input type="text" id="iname" placeholder="Name of the show" aria-label="Name of the show"><input type="file" id="ifiles" multiple accept="audio/*,.wav,.aif,.aiff,.flac,.mp3,.m4a">
+  <p id="imsg" style="margin-top:10px"></p><div class="acts"><button value="no">Cancel</button><button id="igo" value="go">Create</button></div></form></dialog>
+<dialog id="dip"><form method="dialog"><h2>Add a speaker by address</h2><p>For a speaker the search misses. Find its address in the Home app or your UniFi client list.</p>
+  <input type="text" id="aip" placeholder="192.168.1.40" aria-label="Address"><input type="text" id="aname" placeholder="Name" aria-label="Name">
+  <p id="amsg"></p><div class="acts"><button value="no">Cancel</button><button id="ago" value="go">Add</button></div></form></dialog>
+<dialog id="dst"><form method="dialog"><h2 id="stt">Sound test</h2><p>This speaker tries four ways of playing, one after the other. Each time it beeps once, twice, three or four times and says the number. It takes about a minute.</p>
+  <p id="stm" role="status" style="color:var(--fg,inherit);min-height:3em"></p>
+  <div id="stq" hidden><p>Which was the first number you heard?</p><div class="acts" style="justify-content:flex-start;flex-wrap:wrap" id="stb"></div><label id="sta" style="display:flex;gap:8px;align-items:center;margin:12px 0"><input type="checkbox" id="stall" checked> Play the same way on every HomePod</label></div>
+  <div class="acts"><button id="stauto" type="button" class="quiet">Back to automatic</button><button value="no" id="stc">Close</button><button id="stgo" type="button">Start the test</button></div></form></dialog>
+<div id="gone"><div><h2 style="font-size:20px">Chordus has quit</h2><p style="color:var(--dim)">Open the Chordus app again to carry on. This page reconnects by itself.</p></div></div>
+<audio id="aud" preload="none"></audio>
+<script>
+"use strict";
+const $=id=>document.getElementById(id), el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+let S=null, L={}, showDir=null, cursor=0, listen=null, sig="", busy=false;
+const aud=$("aud");
+async function post(p,b){const r=await fetch("/api/"+p,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b||{})});const j=await r.json().catch(()=>({}));if(!r.ok){flash(j.error||"That did not work.");throw new Error(j.error)}poll();return j}
+let flashT=0,flashM="";function flash(m){flashM=m;flashT=Date.now()+6000;status()}
+const mm=t=>{t=Math.max(0,t);return Math.floor(t/60)+":"+String(Math.floor(t%60)).padStart(2,"0")};
+const LIVE="*live*",isLive=()=>S&&S.showDir===LIVE;
+// Live levels by tenth of a second on the live timeline, a little ahead of what is heard.
+let M={},Mt=-1;
+function meters(m){if(!m||!m.rows)return;for(const id in m.rows){const o=M[id]||(M[id]=new Map()),r=m.rows[id];r.forEach((v,i)=>o.set(m.first+i,v));for(const k of o.keys()){if(k<m.first-400)o.delete(k);else break}Mt=Math.max(Mt,m.first+r.length)}}
+const heard=()=>S&&S.what==="live"&&S.startMs&&S.phase==="playing"?(Date.now()-S.startMs)/100:null;
+const active=()=>S&&(S.phase==="playing"||S.phase==="starting"||S.phase==="connecting");
+function now(){
+  if(listen!==null&&!aud.paused)return aud.currentTime;
+  if(S&&S.phase==="playing"&&S.what==="show"&&S.startMs){const t=S.from+(Date.now()-S.startMs)/1000;return Math.max(S.from,Math.min(S.seconds,t))}
+  return null}
+let fails=0;
+async function poll(){
+  if(busy)return;busy=true;
+  try{
+    const full=showDir===null;
+    let j=await (await fetch("/api/state?lv="+Math.max(0,Mt)+(full?"&full=1":""))).json();
+    if(!full&&j.showDir!==showDir){j=await (await fetch("/api/state?full=1")).json();L={}}
+    if(j.live&&showDir!==LIVE){showDir=LIVE;cursor=0;sig=""}
+    if(!S||S.startMs!==j.startMs){M={};Mt=-1;if(j.meters&&j.meters.first>0)delete j.meters}
+    meters(j.meters);
+    if(j.tracks&&j.tracks.some(t=>t.levels)){for(const t of j.tracks)L[t.id]=t.levels;showDir=j.showDir;cursor=0;sig=""}
+    if(S&&S.version!==j.version){location.reload();return}
+    S=j;fails=0;$("gone").style.display="none";render();
+  }catch(e){if(++fails>2)$("gone").style.display="grid"}
+  busy=false}
+setInterval(poll,500);poll();
+addEventListener("pagehide",()=>navigator.sendBeacon("/api/bye",new Blob(["{}"],{type:"application/json"})));
+
+const castOf=id=>S.cast&&S.cast[id], sp=id=>S.speakers.find(s=>s.id===id);
+const singers=t=>S.speakers.filter(s=>castOf(s.id)&&castOf(s.id).tracks.includes(t));
+function setTracks(id,ts){post("speaker",{id,tracks:ts})}
+function give(id,t){const c=castOf(id);const ts=c?c.tracks.slice():[];if(!ts.includes(t)){ts.push(t);setTracks(id,ts)}}
+function take(id,t){setTracks(id,castOf(id).tracks.filter(x=>x!==t))}
+
+function status(){
+  if(!S)return;const m=$("msg");
+  let t=S.message||"",bad=false;
+  if(S.phase==="playing"&&S.what==="live"&&!t){const q=S.live.status,n=S.speakers.filter(s=>castOf(s.id)&&castOf(s.id).tracks.length&&s.state==="ready").length;
+    if(q.hush){t="Something plays on this Mac, but macOS only hands over silence. Allow Chordus when macOS asks, or turn it on in System Settings > Privacy & Security > Screen & System Audio Recording. If it stays silent, quit Chordus and open it again.";bad=true}
+    else t=q.hears?"Splitting what this Mac plays"+((q.apps||[]).length?" ("+q.apps.join(", ")+")":"")+". On "+n+(n===1?" speaker.":" speakers."):"Listening. Play something on this Mac."}
+  if(S.phase==="playing"&&S.what==="show"&&!t){const n=S.speakers.filter(s=>castOf(s.id)&&castOf(s.id).tracks.length&&s.state==="ready").length;t="Playing on "+n+(n===1?" speaker.":" speakers.")}
+  if(S.phase==="ready"&&!t)t="Speakers are connected and waiting.";
+  const lost=S.speakers.filter(s=>castOf(s.id)&&castOf(s.id).tracks.length&&s.state==="error");
+  if(lost.length&&S.phase!=="connecting"){t=(t?t+" ":"")+(lost.length===1?lost[0].name+" is not playing.":lost.length+" speakers are not playing.");bad=true}
+  if(S.phase==="idle"&&S.message)bad=true;
+  if(Date.now()<flashT){t=flashM;bad=true}
+  m.textContent=t;m.className=bad?"bad":""}
+
+function render(){
+  const pb=$("play");
+  document.body.classList.toggle("live",isLive());
+  if(isLive()){const d=$("delay");if(!d.length)for(const v of [3,4,5,6,8,10,12,15])d.append(new Option(v+" s",v));if(document.activeElement!==d)d.value=S.live.delay}
+  pb.textContent=active()?"Stop":isLive()?"Go live":cursor>0.05?"Play from "+mm(cursor):"Play on speakers";pb.classList.toggle("on",active());
+  $("here").textContent=listen==="*"?"Stop listening":"Listen on this Mac";$("here").disabled=active();
+  $("ready").disabled=active();$("sync").disabled=$("lights").disabled=active();$("rel").disabled=!S.speakers.some(s=>s.state==="ready");
+  status();testView();for(const e of document.querySelectorAll("[data-buf]")){const s=sp(e.dataset.buf);if(s){const t=bufText(s);if(e.textContent!==t)e.textContent=t}}
+  const gl=$("glow");if(document.activeElement!==gl)gl.value=S.glow||"";gl.disabled=!S.tracks;
+  const key=JSON.stringify([liveNote(),S.shows,S.showDir,S.tracks&&S.tracks.map(t=>[t.id,t.name,t.gainDb,t.mute]),S.cast,S.clockError,S.speakers.map(s=>[s.id,s.name,s.kindName,s.state,s.error,s.online,s.trimMs,s.gaps,s.timing,s.tuning,s.chosen,s.mode]),S.wifi,Math.round((S.netMs||0)/40)]);
+  // Leave a control alone while it is being used.
+  const a=document.activeElement;
+  if(key===sig||(a&&(a.type==="range"||a.type==="number"||a.tagName==="SELECT")&&a.closest(".left,.right")&&dragging))return;
+  sig=key;
+  const sh=$("shows");sh.replaceChildren(...[LIVE].concat(S.shows||[]).map(n=>{const o=el("option","",n===LIVE?"Live: whatever this Mac plays":n);o.value=n;o.selected=n===S.showDir;return o}));if(!S.showDir)sh.selectedIndex=-1;
+  stage();lanes();speakers()}
+let dragging=false;addEventListener("pointerdown",()=>dragging=true,true);addEventListener("pointerup",()=>setTimeout(()=>dragging=false,150),true);
+
+const big=k=>k!=="mini";
+function podFor(s){
+  const p=el("button","pod "+(s.kind||"other")+(s.state==="error"?" bad":"")+(s.online||s.state==="ready"?"":" off"));p.append(el("b"));p.dataset.id=s.id;p.draggable=true;
+  const c=castOf(s.id);p.title=s.name+(c&&c.tracks.length?": "+c.tracks.map(tn).join(", "):": nothing yet");p.setAttribute("aria-label",p.title);
+  p.onclick=()=>{const e=document.querySelector('.sp[data-id="'+CSS.escape(s.id)+'"]');if(e){e.scrollIntoView({block:"center",behavior:"smooth"});e.classList.add("flash");setTimeout(()=>e.classList.remove("flash"),1200)}};
+  p.ondragstart=e=>e.dataTransfer.setData("text/plain",s.id);return p}
+const tn=id=>{const t=S.tracks.find(t=>t.id===id);return t?t.name:id};
+function stage(){
+  const st=$("stage"),on=S.speakers.filter(s=>castOf(s.id));st.replaceChildren();
+  if(!on.length){st.append(el("div","empty",S.speakers.length?"Nobody is on stage yet. Add speakers from the list on the right, then press Auto-cast.":"Looking for AirPlay speakers on your network…"));return}
+  const b=on.filter(s=>big(s.kind)).sort((x,y)=>(x.kind==="phantom"?-1:0)-(y.kind==="phantom"?-1:0)),m=on.filter(s=>!big(s.kind));
+  if(b.length){const r=el("div","rowp");const o=[];b.forEach((s,i)=>i%2?o.unshift(s):o.push(s));o.forEach(s=>r.append(podFor(s)));st.append(r)}
+  const per=m.length>11?Math.ceil(m.length/2):m.length;
+  for(let i=0;i<m.length;i+=per){const r=el("div","rowp");m.slice(i,i+per).forEach(s=>r.append(podFor(s)));st.append(r)}}
+
+function lanes(){
+  const box=$("lanes");box.replaceChildren();
+  if(!S.tracks){const e=el("div","empty","No show found in "+S.showsDir+". Press New show from stems to make one, or pick Live above to split whatever this Mac plays."+(S.mac?" If macOS asked whether Chordus may open your Documents folder, allow it and start Chordus again.":""));e.style.margin="40px auto";box.append(e);return}
+  const ru=el("div","ruler");ru.append(el("span"),el("canvas"));ru.lastChild.id="rul";box.append(ru);
+  for(const t of S.tracks){
+    const l=el("div","lane"+(t.mute?" muted":"")+(t.parent?" kid":""));l.style.setProperty("--c",t.color||"#888");l.dataset.id=t.id;
+    const inf=el("div","tinfo"),top=el("div","top");
+    top.append(el("span","nm",t.name));
+    const h=el("button","ic"+(listen===t.id?" on":""),listen===t.id?"Stop":"Listen");h.title="Play only this track, on this Mac";h.onclick=()=>toggleListen(t.id);
+    const mu=el("button","ic"+(t.mute?" on":""),t.mute?"Muted":"Mute");mu.onclick=()=>post("track",{id:t.id,mute:!t.mute});
+    if(!isLive())top.append(h);top.append(mu);
+    const g=el("input");g.type="range";g.min=-24;g.max=12;g.step=.5;g.value=t.gainDb;g.title="Track level: "+(t.gainDb>0?"+":"")+t.gainDb+" dB (double-click for 0)";g.setAttribute("aria-label",t.name+" level");g.style.width="64px";
+    g.onchange=()=>post("track",{id:t.id,gainDb:+g.value});g.ondblclick=()=>post("track",{id:t.id,gainDb:0});top.insertBefore(g,isLive()?mu:h);
+    const ch=el("div","chips");
+    for(const s of singers(t.id)){const c=el("span","chip");c.append(el("span","",s.name));const x=el("button","","×");x.setAttribute("aria-label","Take "+t.name+" off "+s.name);x.onclick=()=>take(s.id,t.id);c.append(x);ch.append(c)}
+    const add=el("select");add.setAttribute("aria-label","Add a speaker to "+t.name);add.append(new Option("+ speaker",""));
+    for(const s of S.speakers)if((s.online||castOf(s.id))&&!(castOf(s.id)&&castOf(s.id).tracks.includes(t.id)))add.append(new Option(s.name,s.id));
+    add.onchange=()=>add.value&&give(add.value,t.id);ch.append(add);
+    inf.append(top,el("div","ds",t.desc||""),ch);inf.lastChild.previousSibling.title=t.desc||"";
+    const cv=el("canvas","wave");if(!isLive())cv.onclick=e=>{const r=cv.getBoundingClientRect();seek((e.clientX-r.left)/r.width*S.seconds)};
+    const wb=el("div","wbox");wb.append(cv);l.append(inf,wb);
+    l.ondragover=e=>{e.preventDefault();l.classList.add("drop")};l.ondragleave=()=>l.classList.remove("drop");
+    l.ondrop=e=>{e.preventDefault();l.classList.remove("drop");const id=e.dataTransfer.getData("text/plain");if(sp(id))give(id,t.id)};
+    box.append(l)}
+  const mk=el("div");mk.id="mark";const hd=el("div");hd.id="head";const nl=el("div");nl.id="nowline";nl.title="What the speakers play now";box.append(mk,hd,nl);draw()}
+// The last 24 seconds, moving left. Right of the line is what is split and waits in the speakers.
+const SPAN=240,NOWAT=.78;
+let lastLive=0;
+function drawLive(){
+  const t=heard(),dpr=devicePixelRatio||1,hid=document.hidden;if(hid||performance.now()-lastLive<45)return;lastLive=performance.now();
+  for(const l of document.querySelectorAll(".lane")){const c=l.querySelector("canvas"),w=c.clientWidth,h=c.clientHeight;if(!w)continue;
+    if(c.width!==Math.round(w*dpr)||c.height!==Math.round(h*dpr)){c.width=Math.round(w*dpr);c.height=Math.round(h*dpr)}
+    const x=c.getContext("2d");x.setTransform(dpr,0,0,dpr,0,0);x.clearRect(0,0,w,h);if(t===null)continue;
+    const tr=S.tracks.find(t=>t.id===l.dataset.id),v=M[l.dataset.id];if(!v)continue;x.fillStyle=tr.color||"#888";const per=w/SPAN,on=singers(l.dataset.id).length>0;
+    for(let k=Math.floor(t-NOWAT*SPAN);k<t+(1-NOWAT)*SPAN;k++){const m=v.get(k)||0;if(m<.0008)continue;const y=Math.min(1,Math.pow(m*3.2,.55))*(h/2-5);x.globalAlpha=(k<=t?1:.45)*(on?1:.35);x.fillRect((k-t)*per+NOWAT*w,h/2-y,Math.max(1,per*.72),Math.max(1,y*2))}x.globalAlpha=1}
+  const cv=document.querySelector(".lane canvas"),n=$("nowline");if(cv&&n)n.style.left=cv.parentNode.offsetLeft+NOWAT*cv.clientWidth+"px"}
+function liveNote(){
+  if(!isLive()||!S.live)return"";const q=S.live.status,o=[];
+  if(S.tracks&&S.speakers.some(s=>castOf(s.id)&&castOf(s.id).tracks.length)&&!singers("else").length)o.push("Everything else has no speaker, so stems nobody plays are silent. Give it one to hear the whole song.");
+  if(S.phase==="playing"&&S.what==="live"){
+    if(q.busy>.88)o.push("The graphics chip is nearly full. Close other heavy apps or choose more delay.");
+    if(q.skipped>0||S.live.missed>40)o.push("Some moments were left out because the stems came too late. More delay helps.")}
+  return o.join(" ")}
+function draw(){
+  if(!S||!S.tracks||isLive())return;const dpr=devicePixelRatio||1;
+  for(const l of document.querySelectorAll(".lane")){const c=l.querySelector("canvas"),w=c.clientWidth,h=c.clientHeight;if(!w)continue;c.width=w*dpr;c.height=h*dpr;
+    const x=c.getContext("2d");x.scale(dpr,dpr);const t=S.tracks.find(t=>t.id===l.dataset.id),v=L[l.dataset.id]||[];x.fillStyle=t.color||"#888";
+    const n=S.seconds*10,mid=h/2;
+    for(let i=0;i<w;i+=2){const a=Math.floor(i/w*n),b=Math.max(a+1,Math.floor((i+2)/w*n));let m=0;for(let k=a;k<b&&k<v.length;k++)m=Math.max(m,v[k]);const y=Math.pow(m,.55)*(h/2-6);if(m>.002)x.fillRect(i,mid-y,1.4,Math.max(1,y*2))}}
+  const r=$("rul");if(r){const w=r.clientWidth;r.width=w*dpr;r.height=22*dpr;const x=r.getContext("2d");x.scale(dpr,dpr);x.fillStyle="#a9adb2";x.font="11px -apple-system,sans-serif";const st=w/S.seconds>9?10:w/S.seconds>4.5?15:30;for(let s=0;s<S.seconds;s+=st){const p=s/S.seconds*w;x.fillRect(p,15,1,7);if(p+32<w)x.fillText(mm(s),p+4,14)}}}
+addEventListener("resize",draw);
+
+function bufText(s){
+  if(s.state!=="ready")return"";
+  if(s.loaded){const all=S.seconds-(S.from||0);return s.loaded>=all-2?"The whole song is loaded.":"Loading: "+mm(s.loaded)+" of "+mm(all)}
+  if(S.phase==="playing"&&S.what==="live"&&s.ahead!==undefined)return"";
+  if(S.phase==="playing"&&S.what==="show"&&s.ahead!==undefined){const left=S.seconds-(now()||0);return s.ahead>=left-3?"It holds the rest of the song.":"It holds the next "+Math.max(0,s.ahead)+" s."}
+  return""}
+function speakers(){
+  const on=S.speakers.filter(s=>castOf(s.id)),off=S.speakers.filter(s=>!castOf(s.id));
+  $("cnt").textContent=on.length||"";
+  const nb=$("notes");nb.replaceChildren();
+  if(S.clockError){const n=el("div","note",S.clockError+" Until that clears, speakers use a less exact clock and some HomePods stay silent.");if(S.mac){n.append(document.createElement("br"));const b=el("button","","Start the clock as administrator");b.onclick=()=>post("clock-admin").then(()=>post("release"));n.append(b)}nb.append(n)}
+  if(liveNote())nb.append(el("div","note",liveNote()));
+  if(S.netMs>90)nb.append(el("div","note","The speakers take "+S.netMs+" ms to answer, and under 40 is healthy."+(S.wifi?" This Mac is on Wi-Fi. Plug it into Ethernet before you film: every voice then crosses the Wi-Fi once instead of twice.":" Expect dropouts until that comes down.")));
+  const box=$("cast");box.replaceChildren();
+  for(const s of on){
+    const c=castOf(s.id),d=el("div","sp");d.dataset.id=s.id;
+    const top=el("div","top"),dot=el("span","dot "+s.state);dot.title={off:"Not connected",connecting:"Connecting",ready:"Connected",error:"Problem"}[s.state];
+    top.append(dot,el("span","nm",s.name),el("span","kd",s.kindName));
+    const say=el("button","ic","Say name");say.title="Makes this speaker say its own name";say.disabled=active();say.onclick=()=>post("identify",{id:s.id});
+    const rm=el("button","ic quiet","×");rm.setAttribute("aria-label","Take "+s.name+" off stage");rm.title="Take off stage";rm.onclick=()=>post("speaker",{id:s.id,on:false});
+    const ns=el("button","ic quiet","No sound?");ns.title="Tries four ways of playing on this speaker";ns.disabled=active();ns.onclick=()=>openTest(s.id);
+    top.append(say,rm);d.append(top);
+    if(s.error)d.append(el("div","er",s.error));
+    else if(s.paired)d.append(el("div","er","Half of a stereo pair. Unpair it in the Home app to give it its own voice."));
+    if(s.state==="ready"&&s.tuning)d.append(el("div","kd","Lining up its clock…"));
+    const bl=el("div","kd buf");bl.dataset.buf=s.id;bl.textContent=bufText(s);d.append(bl);
+    if(s.chosen)d.append(el("div","kd",({"own-light":"Loaded ahead, on its own clock","own":"Live and lossless, on its own clock","shared":"On the shared clock","ntp":"On the older clock, a little looser"})[s.mode]+" (picked in the sound test)"));
+    if(s.gaps)d.append(el("div","er","Dropped out "+s.gaps+(s.gaps===1?" time":" times")+" (Wi-Fi)."));
+    const ch=el("div","chips");
+    for(const id of c.tracks){const x=el("span","chip");const t=S.tracks.find(t=>t.id===id);x.style.boxShadow="inset 3px 0 0 "+(t&&t.color||"#888");x.append(el("span","",tn(id)));const b=el("button","","×");b.setAttribute("aria-label","Remove "+tn(id));b.onclick=()=>take(s.id,id);x.append(b);ch.append(x)}
+    const add=el("select");add.setAttribute("aria-label","Add a track to "+s.name);add.append(new Option("+ track",""));for(const t of S.tracks||[])if(!c.tracks.includes(t.id))add.append(new Option(t.name,t.id));add.onchange=()=>add.value&&give(s.id,add.value);ch.append(add);d.append(ch);
+    const ctl=el("div","ctl"),v=el("input");v.type="range";v.min=0;v.max=100;v.value=c.volume;v.setAttribute("aria-label",s.name+" volume");const o=el("output","",c.volume);
+    let vt=0;v.oninput=()=>{o.textContent=v.value;clearTimeout(vt);vt=setTimeout(()=>post("speaker",{id:s.id,volume:+v.value}),120)};
+    ctl.append(el("span","","Volume"),v,o);d.append(ctl);
+    const tr=el("label","trim"),ti=el("input");ti.type="number";ti.step=1;ti.min=-450;ti.max=450;ti.value=s.trimMs;ti.onchange=()=>post("speaker",{id:s.id,trimMs:+ti.value||0});
+    ti.title="Applies from the next start";const row=el("div");row.style.cssText="display:flex;align-items:center;justify-content:space-between";tr.append(el("span","","Delay"),ti,el("span","","ms from the next start"));row.append(tr,ns);d.append(row);
+    box.append(d)}
+  if(!on.length)box.append(el("div","empty","Add the speakers you are filming."));
+  const rest=$("rest");rest.replaceChildren();
+  for(const s of off){const r=el("div","idle");r.append(el("span","nm",s.name),el("span","kd",s.kindName));const b=el("button","ic","Say name");b.disabled=active();b.onclick=()=>post("identify",{id:s.id});const a=el("button","ic","Add");a.onclick=()=>post("speaker",{id:s.id});r.append(b,a);rest.append(r);if(s.error)rest.append(Object.assign(el("div","er",s.error),{style:"padding:0 16px;color:var(--warn);font-size:12.5px"}))}
+  if(!off.length)rest.append(el("div","empty",S.scanning?"Searching…":"No other speakers found."+(S.mac&&!S.speakers.some(s=>s.online)?" If that seems wrong, check System Settings > Privacy & Security > Local Network and allow Chordus there.":"")));
+  $("allm").disabled=!off.some(s=>s.kind==="mini"&&s.online)}
+
+let testId=null,testRun=0;
+const testModes=["own-light","own","shared","ntp"];
+function openTest(id){testId=id;testRun=0;const s=sp(id);$("stt").textContent="Sound test: "+s.name;$("stm").textContent="";$("stq").hidden=true;$("stgo").disabled=false;$("stgo").textContent="Start the test";$("stauto").hidden=!s.chosen;$("sta").style.display=/mini|homepod/.test(s.kind)?"flex":"none";$("dst").showModal()}
+function testView(){if(testId===null||!testRun)return;const on=S.what==="test"&&active();
+  if(on){testRun=2;$("stm").textContent=S.message}else if(testRun===2||Date.now()-testT>4000){testRun=0;$("stm").textContent="That was the last one.";$("stq").hidden=false;$("stgo").disabled=false;$("stgo").textContent="Play them again"}}
+let testT=0;
+$("stgo").onclick=()=>{testRun=1;testT=Date.now();$("stgo").disabled=true;$("stq").hidden=true;$("stm").textContent="Connecting…";post("soundtest",{id:testId})};
+$("stauto").onclick=()=>post("mode",{id:testId,mode:"",all:$("stall").checked}).then(()=>$("dst").close());
+testModes.forEach((m,i)=>{const b=el("button","",i+1);b.type="button";b.setAttribute("aria-label","I heard number "+(i+1));b.onclick=()=>post("mode",{id:testId,mode:m,all:$("stall").checked}).then(()=>{$("dst").close();flash("Got it. The next start plays that way.")});$("stb").append(b)});
+{const b=el("button","","None of them");b.type="button";b.onclick=()=>{$("stm").textContent="Then it is not the clock. Check that this speaker plays from the Music app on this Mac, then keep the Connection log: it holds all four attempts.";$("stq").hidden=true};$("stb").append(b)}
+$("dst").addEventListener("close",()=>{if(testRun&&S.what==="test"&&active())post("stop");testId=null;testRun=0});
+
+$("delay").onchange=e=>{const v=+e.target.value;e.target.blur();post("delay",{delay:v})};
+function seek(t){cursor=Math.max(0,Math.min(S.seconds-.1,t));if(listen!==null){aud.currentTime=cursor}else if(S.phase==="playing"&&S.what==="show")post("play",{from:cursor});render()}
+function toggleListen(id){
+  if(listen===id){aud.pause();listen=null}else{listen=id;const t=now()??cursor;aud.src="/api/preview.wav?tracks="+(id==="*"?"":encodeURIComponent(id))+"&v="+Date.now();aud.currentTime=t;aud.play()}
+  sig="";render()}
+$("here").onclick=()=>toggleListen("*");
+aud.onended=()=>{listen=null;sig="";render()};
+$("play").onclick=()=>{if(active())post("stop");else{if(listen!==null){aud.pause();listen=null}post("play",{from:cursor})}};
+$("ready").onclick=()=>post("connect");$("sync").onclick=()=>post("sync");$("lights").onclick=()=>post("sync",{lights:true});$("rel").onclick=()=>post("release");
+$("vup").onclick=()=>post("volumes",{delta:5});$("vdn").onclick=()=>post("volumes",{delta:-5});
+$("scan").onclick=()=>post("scan");$("logb").onclick=()=>open("/api/log");
+$("quit").onclick=()=>fetch("/api/quit",{method:"POST"}).then(()=>{fails=9;$("gone").style.display="grid"});
+$("glow").onchange=e=>{const v=e.target.value;e.target.blur();post("glow",{glow:v})};
+$("auto").onclick=()=>post("autocast",{ids:S.speakers.filter(s=>castOf(s.id)&&s.online).map(s=>s.id)});
+$("allm").onclick=async()=>{for(const s of S.speakers.filter(s=>!castOf(s.id)&&s.kind==="mini"&&s.online))await post("speaker",{id:s.id})};
+$("shows").onchange=e=>{showDir=null;L={};post("open",{show:e.target.value})};
+$("imp").onclick=()=>{$("imsg").textContent="";$("dimp").showModal()};
+$("igo").onclick=async e=>{e.preventDefault();const f=$("ifiles").files;if(!f.length){$("imsg").textContent="Choose the audio files first.";return}
+  const d=new FormData();for(const x of f)d.append("f",x);$("imsg").textContent="Copying and converting…";$("igo").disabled=true;
+  const r=await fetch("/api/import?name="+encodeURIComponent($("iname").value||"New show"),{method:"POST",body:d}),j=await r.json();$("igo").disabled=false;
+  if(!r.ok){$("imsg").textContent=j.error;return}showDir=null;L={};$("dimp").close();poll()};
+$("addip").onclick=()=>{$("amsg").textContent="";$("dip").showModal()};
+$("ago").onclick=async e=>{e.preventDefault();const r=await fetch("/api/speaker/add",{method:"POST",body:JSON.stringify({address:$("aip").value.trim(),name:$("aname").value.trim()})}),j=await r.json();if(!r.ok){$("amsg").textContent=j.error;return}$("dip").close();poll()};
+addEventListener("keydown",e=>{if(e.code==="Space"&&!/INPUT|SELECT|BUTTON|TEXTAREA/.test(document.activeElement.tagName)&&!document.querySelector("dialog[open]")){e.preventDefault();$("play").click()}});
+function frame(){
+  requestAnimationFrame(frame);if(!S||!S.tracks)return;
+  if(isLive()){const q=S.live.status;$("time").innerHTML=S.live.delay+" s <small>behind this Mac"+(S.phase==="playing"&&q.latency?", split after "+q.latency.toFixed(1)+" s":"")+"</small>";drawLive();
+    const k=heard();for(const p of document.querySelectorAll(".pod")){let lv=0,col=null;const c=castOf(p.dataset.id);
+      if(c)for(const id of c.tracks){const tr=S.tracks.find(x=>x.id===id);if(!tr)continue;col=col||tr.color;if(k===null||tr.mute)continue;const v=(M[id]&&M[id].get(Math.floor(k)))||0;if(v>lv){lv=v;col=tr.color}}
+      p.style.setProperty("--lv",Math.min(1,Math.pow(lv*3,.5)).toFixed(3));if(col)p.style.setProperty("--c",col)}
+    return}
+  const t=now(),show=t??cursor;
+  $("time").innerHTML=mm(show)+"."+Math.floor(show*10%10)+" <small>/ "+mm(S.seconds)+"</small>";
+  const lane=document.querySelector(".lane canvas"),hd=$("head"),mk=$("mark");
+  if(lane&&hd){const x0=lane.parentNode.offsetLeft,w=lane.clientWidth;hd.style.left=x0+show/S.seconds*w+"px";hd.style.display=t===null?"none":"";mk.style.left=x0+cursor/S.seconds*w+"px"}
+  for(const p of document.querySelectorAll(".pod")){let lv=0,col=null;const c=castOf(p.dataset.id);
+    if(c)for(const id of c.tracks){const tr=S.tracks.find(x=>x.id===id);if(!tr)continue;col=col||tr.color;if(t===null||tr.mute||c.mute||(listen!==null&&listen!=="*"&&listen!==id))continue;const v=(L[id]||[])[Math.floor(t*10)]||0;if(v>lv){lv=v;col=tr.color}}
+    p.style.setProperty("--lv",Math.min(1,Math.pow(lv,.5)*1.1).toFixed(3));if(col)p.style.setProperty("--c",col)}}
+frame();
+</script>
+</body>
+</html>

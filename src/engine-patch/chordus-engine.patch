@@ -1,0 +1,465 @@
+diff -ru a/src/ap2_client.c b/src/ap2_client.c
+--- a/src/ap2_client.c	2026-12-25 19:49:11.119744514 -0800
++++ b/src/ap2_client.c	2026-12-26 10:50:47.733642613 -0800
+@@ -356,6 +356,14 @@
+                                      anchor line — the native default; false
+                                      only for deny-listed receivers (see the
+                                      splice comments at flush/resume/standby) */
++    int ahead_ms;                 /* Chordus: >0 loads a buffered stream this far ahead */
++    bool hold_pending;            /* Chordus: the next start loads without an anchor */
++    bool held;                    /* Chordus: loading, waiting for a release */
++    bool hold_valid;              /* Chordus: hold_rtp maps to start_ntp */
++    uint32_t hold_rtp;            /* Chordus: wire timestamp of the first sample */
++    uint64_t load_base_ts;        /* Chordus: head_ts of the first sample */
++    uint64_t load_bytes;          /* Chordus: wire bytes since then */
++    atomic_uint rtt_ms;           /* Chordus: how long the last answer took */
+     int splice_depth_ms;          /* >0: caller override of the
+                                      AP2_SPLICE_PACING_MS queue depth */
+     uint32_t splice_pad_frames;   /* silence frames still to send before the
+@@ -788,6 +796,12 @@
+              p->session_url, phase, strerror(write_errno));
+ }
+ 
++/* Chordus: about two minutes with the audio loaded ahead, else the stock budget. */
++static unsigned ap2_max_misses(const struct ap2cl_s *p)
++{
++    return p->ahead_ms > 0 ? 30 : AP2_FEEDBACK_MAX_CONSECUTIVE_MISSES;
++}
++
+ /* Give up on the channel, unless the failure is a tolerated keepalive miss.
+  * request_intact says whether the failed request went out in full, which is
+  * what decides if a farewell TEARDOWN can still be appended to the channel:
+@@ -798,8 +812,19 @@
+ {
+     int saved_errno = errno;
+     unsigned prior_misses = atomic_load(&p->feedback_failures);
++    /* Chordus: a late answer to a request that went out whole is skipped by its
++     * CSeq, so with the audio loaded ahead any request may time out. */
++    if (p->ahead_ms > 0 && p->rtsp_established && request_intact &&
++        saved_errno == ETIMEDOUT && strcmp(method, "TEARDOWN") != 0 &&
++        prior_misses + 1 < ap2_max_misses(p)) {
++        LOG_WARN("[AP2] %s %s: no answer after %" PRIu64 "ms; going on without it",
++                 method, uri, elapsed_ms);
++        atomic_store(&p->rtt_ms, (unsigned)elapsed_ms * 3 / 2);
++        errno = saved_errno;
++        return;
++    }
+     if (ap2_io_feedback_miss_tolerated(uri, saved_errno, prior_misses,
+-                                       AP2_FEEDBACK_MAX_CONSECUTIVE_MISSES)) {
++                                       ap2_max_misses(p))) {
+         /* The device may just be riding out a short local network blackout
+          * with its buffered audio intact. Leave the channel open — the next
+          * exchange skips this beat's late response by CSeq — and only give
+@@ -844,7 +869,8 @@
+         return AP2_RTSP_ARTWORK_TIMEOUT_MS;
+     if (!strcmp(uri, "/command") || !strcmp(method, "SET_PARAMETER"))
+         return AP2_RTSP_METADATA_TIMEOUT_MS;
+-    return AP2_RTSP_CONTROL_TIMEOUT_MS;
++    return p->ahead_ms > 0 ? 3 * AP2_RTSP_CONTROL_TIMEOUT_MS
++                           : AP2_RTSP_CONTROL_TIMEOUT_MS;
+ }
+ 
+ static int ap2_rtsp_send_ex_unlocked(struct ap2cl_s *p, const char *method, const char *uri,
+@@ -989,6 +1015,8 @@
+                            parsed.body_len);
+                 int status = parsed.status;
+                 free(dec);
++                atomic_store(&p->rtt_ms,
++                             (unsigned)(ap2_io_monotonic_ms() - started_ms));
+                 return status;
+             }
+             free(dec);
+@@ -2329,7 +2357,12 @@
+         if (follow)
+             LOG_INFO("[AP2] Following the receiver's own PTP clock instead of "
+                      "serving ours (CLIAIRPLAY_PTP_FOLLOW)");
+-        if (p->ptp_shared && ap2_ptp_attach_shared(p->ptp)) {
++        bool attached = p->ptp_shared && ap2_ptp_attach_shared(p->ptp);
++        for (int i = 0; !attached && p->ptp_shared && p->ahead_ms > 0 && i < 15; i++) {
++            usleep(200 * 1000);
++            attached = ap2_ptp_attach_shared(p->ptp);
++        }
++        if (attached) {
+             p->use_ptp = true;
+             ap2_ptp_shared_register(p->ptp, p->device.address, follow);
+             ap2_ptp_engine_settle(p->ptp, 400);
+@@ -2663,8 +2696,12 @@
+             if (p->buffered_sock >= 0) { close(p->buffered_sock); p->buffered_sock = -1; }
+             return false;
+         }
+-        int one = 1;
++        int one = p->ahead_ms <= 0;
+         setsockopt(p->buffered_sock, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
++        if (p->ahead_ms > 0) {
++            struct linger now = {.l_onoff = 1, .l_linger = 0};
++            setsockopt(p->buffered_sock, SOL_SOCKET, SO_LINGER, &now, sizeof(now));
++        }
+ #ifdef TCP_THIN_LINEAR_TIMEOUTS
+         /* AAC keeps too few packets in flight for TCP to repair repeated loss
+          * without timeouts; stop those from doubling past our lead. */
+@@ -3237,7 +3274,11 @@
+              until_seq, p->rtp_timestamp, status);
+     p->anchored = false;
+     p->buffered_paused = false;
+-    return status == 200;
++    p->hold_valid = p->held = false;
++    p->load_base_ts = 0;
++    /* The flush names every byte sent so far, so a lost answer changes nothing. */
++    return status == 200 || (p->ahead_ms > 0 && status == 0 &&
++                             !atomic_load(&p->rtsp_dead));
+ }
+ 
+ /* Move parked frame bytes to the receiver. Returns 1 when the backlog is
+@@ -3249,7 +3290,8 @@
+         ssize_t n = send(p->buffered_sock,
+                          p->buffered_pending + p->buffered_pending_off,
+                          (size_t)(p->buffered_pending_len -
+-                                  p->buffered_pending_off), 0);
++                                  p->buffered_pending_off),
++                         p->ahead_ms > 0 ? MSG_DONTWAIT : 0);
+         if (n > 0) {
+             p->buffered_pending_off += (int)n;
+             continue;
+@@ -3380,6 +3422,7 @@
+         p->buffered_pending_len = p->buffered_pending_off = 0;
+     }
+ 
++    p->load_bytes += (uint64_t)total;
+     p->first_packet = false;
+     p->audio_packets_sent++;
+     p->seq_number++;
+@@ -3834,6 +3877,11 @@
+     LOG_INFO("[AP2] splice queue depth override: %d ms", ms);
+ }
+ 
++void ap2cl_set_ahead_ms(struct ap2cl_s *p, int ms)
++{
++    if (p && ms > 0) p->ahead_ms = ms;
++}
++
+ void ap2cl_set_ptp(struct ap2cl_s *p, bool enable)
+ {
+     if (!p) return;
+@@ -4259,6 +4307,108 @@
+     p->content_skip_bytes = 0;
+ }
+ 
++/* Chordus: start loading. With a hold staged, the anchor waits for
++ * ap2cl_release(), so the receiver fills its buffer and stays silent. */
++static bool ap2_hold_begin(struct ap2cl_s *p)
++{
++    p->load_base_ts = p->head_ts;
++    p->load_bytes = 0;
++    p->hold_rtp = p->rtp_timestamp;
++    p->hold_valid = p->held = p->hold_pending;
++    p->hold_pending = false;
++    if (p->held) LOG_INFO("[AP2] loading ahead; the start waits for a release");
++    return p->held;
++}
++
++void ap2cl_set_hold(struct ap2cl_s *p, bool hold)
++{
++    if (p) p->hold_pending = hold && p->use_buffered;
++}
++
++/* Chordus: anchor what ap2_hold_begin() loaded, so its first sample is audible at
++ * start_unix_ms. May be called again before that instant to move it. */
++ap2_commit_result_t ap2cl_release(struct ap2cl_s *p, uint64_t start_unix_ms,
++                                  uint64_t *at_unix_ms)
++{
++    if (!p || !p->hold_valid || !start_unix_ms || p->state != AP2_STREAMING ||
++        atomic_load(&p->rtsp_dead))
++        return AP2_COMMIT_FAILED;
++    uint64_t floor_ntp = raopcl_get_ntp(NULL) + MS2NTP(AP2_ANCHOR_RETRY_LEAD_MS);
++    uint64_t ntp = ap2_unix_ms_to_ntp(start_unix_ms);
++    if (at_unix_ms) *at_unix_ms = start_unix_ms;
++    if (ntp < floor_ntp) {
++        ntp = floor_ntp;
++        if (at_unix_ms) *at_unix_ms = ap2_ntp_to_unix_ms(ntp);
++    }
++    if (p->anchored)   /* moving a start that was already named */
++        ap2_send_setrateanchortime(p, p->hold_rtp, ap2_ptp_master_now_ns(p->ptp), 0);
++    /* The loaded audio keeps its wire timestamps; only their instant moves. */
++    int64_t shift = (int64_t)(NTP2TS(ntp, p->format.sample_rate) - p->load_base_ts);
++    p->head_ts += shift;
++    p->load_base_ts += shift;
++    atomic_store(&p->rtp_offset, atomic_load(&p->rtp_offset) - (uint32_t)shift);
++    p->start_ntp = ntp;
++    uint64_t before = p->head_ts;
++    bool ok = ap2_buffered_anchor_start(p, &p->start_ntp, at_unix_ms, &p->hold_rtp);
++    p->load_base_ts += p->head_ts - before;   /* a late answer moved it on */
++    if (!ok) return AP2_COMMIT_FAILED;
++    p->held = false;
++    return AP2_COMMIT_OK;
++}
++
++bool ap2cl_loaded(struct ap2cl_s *p, uint32_t *loaded_ms, int64_t *ahead_ms,
++                  int *queued_bytes, bool *held)
++{
++    if (!p || !p->use_buffered || p->ahead_ms <= 0 || p->buffered_sock < 0 ||
++        p->state != AP2_STREAMING || !p->load_base_ts)
++        return false;
++    int queued = 0;
++#if defined(__APPLE__)
++    socklen_t qlen = sizeof(queued);
++    getsockopt(p->buffered_sock, SOL_SOCKET, SO_NWRITE, &queued, &qlen);
++#elif defined(__linux__)
++    ioctl(p->buffered_sock, SIOCOUTQ, &queued);
++#endif
++    uint64_t sent = p->head_ts - p->load_base_ts;
++    int waiting = queued + (p->buffered_pending_len - p->buffered_pending_off);
++    uint64_t late = p->load_bytes ? sent * (uint64_t)waiting / p->load_bytes : 0;
++    uint64_t taken = sent > late ? sent - late : 0;
++    uint64_t now_ts = NTP2TS(raopcl_get_ntp(NULL), p->format.sample_rate);
++    *loaded_ms = (uint32_t)(taken * 1000 / p->format.sample_rate);
++    *ahead_ms = ((int64_t)(p->load_base_ts + taken) - (int64_t)now_ts) * 1000 /
++                p->format.sample_rate;
++    *queued_bytes = waiting;
++    *held = p->held;
++    return true;
++}
++
++bool ap2cl_late_us(struct ap2cl_s *p, int64_t *late_us)
++{
++    if (!p || !p->use_buffered || !p->anchored || p->held || p->buffered_paused ||
++        p->state != AP2_STREAMING || !p->start_ntp)
++        return false;
++    int64_t speaker_ns = (int64_t)(ap2_ptp_master_now_ns(p->ptp) - p->anchor_ns);
++    int64_t d = (int64_t)(raopcl_get_ntp(NULL) - p->start_ntp);
++    int64_t wall_ns = (d >> 32) * 1000000000LL +
++                      (int64_t)(((uint64_t)(d & 0xFFFFFFFFLL) * 1000000000ULL) >> 32);
++    *late_us = (wall_ns - speaker_ns) / 1000;
++    return true;
++}
++
++bool ap2cl_is_held(struct ap2cl_s *p) { return p && p->held; }
++
++unsigned ap2cl_answer_ms(struct ap2cl_s *p)
++{
++    return p ? atomic_load(&p->rtt_ms) : 0;
++}
++
++const char *ap2cl_stream_kind(struct ap2cl_s *p)
++{
++    if (!p || p->flow != FLOW_NATIVE_AP2) return "legacy";
++    if (!p->use_buffered) return "realtime";
++    return p->aac ? "buffered-aac" : "buffered-alac";
++}
++
+ ap2_commit_result_t ap2cl_start(struct ap2cl_s *p, uint64_t start_unix_ms,
+                                 uint64_t *at_unix_ms)
+ {
+@@ -4298,11 +4448,13 @@
+          * No sync packets exist on this stream type — the anchor IS the
+          * timeline announcement. */
+         if (p->use_buffered) {
++            if (ap2_hold_begin(p)) return AP2_COMMIT_OK;
+             if (!ap2_buffered_anchor_start(p, &p->start_ntp, at_unix_ms,
+                                            NULL)) {
+                 atomic_store(&p->media_healthy, false);
+                 return AP2_COMMIT_FAILED;
+             }
++            p->load_base_ts = p->head_ts;
+             return AP2_COMMIT_OK;
+         }
+         /* Announce the timeline IMMEDIATELY: with a future ntpstart the first
+@@ -4610,10 +4762,12 @@
+      * boundary (FLUSHBUFFERED); a fresh rate-1 anchor maps the re-based RTP
+      * head to the commanded instant. */
+     if (p->use_buffered) {
++        if (ap2_hold_begin(p)) return AP2_COMMIT_OK;
+         if (!ap2_buffered_anchor_start(p, &p->start_ntp, at_unix_ms, NULL)) {
+             atomic_store(&p->media_healthy, false);
+             return AP2_COMMIT_FAILED;
+         }
++        p->load_base_ts = p->head_ts;
+         return AP2_COMMIT_OK;
+     }
+     if (p->use_ptp && p->ctrl_sock >= 0 &&
+@@ -4668,6 +4822,9 @@
+     if (p->use_buffered) {
+         uint64_t depth = (uint64_t)MS2TS(ap2_splice_depth_ms(p),
+                                          p->format.sample_rate);
++        uint64_t ahead = p->ahead_ms > 0
++            ? (uint64_t)p->ahead_ms * p->format.sample_rate / 1000 : 0;
++        if (ahead > depth) depth = ahead;
+         return depth > window ? depth : window;
+     }
+     /* The splice timeline keeps the receiver queue shallow: with warm
+@@ -4727,7 +4884,7 @@
+          * the whole window at once at stream start, which overruns its socket
+          * buffer; steady state is far slower than this floor and unaffected. */
+         uint64_t now_us = ap2_io_monotonic_ms() * 1000ULL;
+-        if (p->pace_last_release_us &&
++        if (p->pace_last_release_us && !(p->use_buffered && p->ahead_ms > 0) &&
+             now_us - p->pace_last_release_us < AP2_FILL_MIN_PACKET_GAP_US)
+             return false;
+         p->pace_last_release_us = now_us;
+@@ -5455,7 +5612,7 @@
+                (raopcl_is_connected(p->raopcl) && raopcl_is_sane(p->raopcl));
+     if (atomic_load(&p->rtsp_dead) ||
+         !atomic_load(&p->media_healthy) ||
+-        atomic_load(&p->feedback_failures) >= AP2_FEEDBACK_MAX_CONSECUTIVE_MISSES)
++        atomic_load(&p->feedback_failures) >= ap2_max_misses(p))
+         return false;
+     return atomic_load(&p->mrp_event_health) != 0;
+ }
+diff -ru a/src/ap2_client.h b/src/ap2_client.h
+--- a/src/ap2_client.h	2026-12-25 19:49:11.120006639 -0800
++++ b/src/ap2_client.h	2026-12-26 10:50:47.730851923 -0800
+@@ -593,6 +593,24 @@
+  */
+ void ap2cl_set_splice_depth_ms(struct ap2cl_s *p, int ms);
+ 
++/* Chordus: load a buffered stream far ahead of playback (0 = off). It also makes
++ * the control channel patient, since the audio no longer depends on it. */
++void ap2cl_set_ahead_ms(struct ap2cl_s *p, int ms);
++/* Chordus: the next start only loads; ap2cl_release() names its instant. */
++void ap2cl_set_hold(struct ap2cl_s *p, bool hold);
++ap2_commit_result_t ap2cl_release(struct ap2cl_s *p, uint64_t start_unix_ms,
++                                  uint64_t *at_unix_ms);
++/* Chordus: what the receiver has taken since the last start, in ms of audio,
++ * and how far that reaches past now (false: not a buffered stream). */
++bool ap2cl_loaded(struct ap2cl_s *p, uint32_t *loaded_ms, int64_t *ahead_ms,
++                  int *queued_bytes, bool *held);
++unsigned ap2cl_answer_ms(struct ap2cl_s *p);
++/* Chordus: how far a buffered speaker has fallen behind the wall clock since its
++ * start, in microseconds (false: not playing). Two crystals never agree for long. */
++bool ap2cl_late_us(struct ap2cl_s *p, int64_t *late_us);
++bool ap2cl_is_held(struct ap2cl_s *p);
++const char *ap2cl_stream_kind(struct ap2cl_s *p);
++
+ /* Prefer a shared PTP daemon clock (multi-room) for the native AP2 flow. When
+  * enabled and a live `cliairplay --ptp-daemon` is present on this host, the
+  * client reads the elected clock from shared memory and does NOT bind UDP
+diff -ru a/src/cliairplay.c b/src/cliairplay.c
+--- a/src/cliairplay.c	2026-12-25 19:49:11.121803280 -0800
++++ b/src/cliairplay.c	2026-12-26 10:50:47.736254168 -0800
+@@ -111,6 +111,7 @@
+     ap2_timing_pref_t timing;   /* --timing auto|ptp|ntp (ntp = force the NTP
+                                    responder even when SupportsPTP is set) */
+     int splice_depth_ms;    /* >0: override the splice receiver-queue depth */
++    int ahead_ms;           /* Chordus: >0 loads a buffered stream this far ahead */
+     bool ptp_shared;        /* prefer a shared PTP daemon clock (multi-room) */
+     bool buffered;          /* force the buffered audio stream (type 103) */
+     bool aac;               /* send AAC-LC to receivers that can be sent it */
+@@ -1011,7 +1012,7 @@
+              * Published even with the ack withheld (the start is committed
+              * either way), and outside the send lock like the PAUSE announce
+              * below. */
+-            if (cfg->protocol == PROTO_AIRPLAY2 && g_ap2cl)
++            if (cfg->protocol == PROTO_AIRPLAY2 && g_ap2cl && !ap2cl_is_held(g_ap2cl))
+                 ap2cl_mrp_publish_playback_state_on_transition(g_ap2cl);
+         } else {
+             /* No instant was scheduled, so the caller must not map content
+@@ -1025,6 +1026,26 @@
+         }
+         g_pend_start_unix_ms = 0;
+         g_pend_start_join = false;
++    } else if (strcmp(key, "HOLD") == 0) {
++        /* Chordus: the next START only loads the receiver. */
++        if (cfg->protocol == PROTO_AIRPLAY2 && g_ap2cl)
++            ap2cl_set_hold(g_ap2cl, atoi(value) != 0);
++    } else if (strcmp(key, "ACTION") == 0 && strcmp(value, "RELEASE") == 0) {
++        /* Chordus: name the instant of a held start. */
++        uint64_t at_ms = 0;
++        pthread_mutex_lock(&g_audio_send_lock);
++        ap2_commit_result_t r = cfg->protocol == PROTO_AIRPLAY2 && g_ap2cl
++            ? ap2cl_release(g_ap2cl, g_pend_start_unix_ms, &at_ms)
++            : AP2_COMMIT_FAILED;
++        pthread_mutex_unlock(&g_audio_send_lock);
++        if (r == AP2_COMMIT_OK) {
++            status_started(g_pend_start_unix_ms, at_ms);
++            ap2cl_mrp_publish_playback_state_on_transition(g_ap2cl);
++        } else
++            status_error_ex(ERROR_CODE_START_FAILED, 0,
++                            "the speaker did not accept the start time",
++                            "RELEASE failed");
++        g_pend_start_unix_ms = 0;
+     } else if (strcmp(key, "ACTION") == 0 && strcmp(value, "FLUSH") == 0) {
+         if (!g_session || !ap2_session_flush(g_session))
+             status_error_ex(ERROR_CODE_FLUSH_FAILED, 0,
+@@ -1799,6 +1820,7 @@
+     ap2cl_set_ptp(client, cfg->route.ptp);
+     if (cfg->splice_depth_ms > 0)
+         ap2cl_set_splice_depth_ms(client, cfg->splice_depth_ms);
++    ap2cl_set_ahead_ms(client, cfg->ahead_ms);
+     ap2cl_set_ptp_shared(client, cfg->ptp_shared);
+     ap2cl_set_buffered(client, cfg->route.buffered);
+     ap2cl_set_aac(client, cfg->aac);
+@@ -1891,6 +1913,7 @@
+     if (!start_stream_session(
+             cfg, ap2_input_bpf, AP2_FRAMES_PER_CHUNK))
+         return 1;
++    status_print("[STATUS] stream kind=%s", ap2cl_stream_kind(g_ap2cl));
+     status_connected();
+     /* The caller gates its join on this line, so it goes out with the ack that
+      * the session is up — before any START, whatever the clock state. Under
+@@ -1952,6 +1975,32 @@
+         clock_ready_tick();
+         pthread_mutex_unlock(&g_audio_send_lock);
+ 
++        /* Chordus: how much the receiver holds. */
++        static uint64_t loaded_last = 0;
++        static uint32_t loaded_seen = UINT32_MAX;
++        static uint64_t loaded_said = 0;
++        if (now - loaded_last > MS2NTP(250)) {
++            loaded_last = now;
++            uint32_t loaded_ms = 0;
++            int64_t ahead_ms = 0;
++            int queued = 0;
++            bool held = false;
++            pthread_mutex_lock(&g_audio_send_lock);
++            bool have = ap2cl_loaded(g_ap2cl, &loaded_ms, &ahead_ms, &queued, &held);
++            int64_t late_us = 0;
++            bool late = have && ap2cl_late_us(g_ap2cl, &late_us);
++            pthread_mutex_unlock(&g_audio_send_lock);
++            if (have && (loaded_ms != loaded_seen || now - loaded_said > MS2NTP(2000))) {
++                loaded_seen = loaded_ms;
++                loaded_said = now;
++                char lateness[40] = "";
++                if (late) snprintf(lateness, sizeof(lateness), " late_us=%lld", (long long)late_us);
++                status_print("[STATUS] loaded ms=%u ahead_ms=%lld queued=%d held=%d answer_ms=%u%s",
++                             loaded_ms, (long long)ahead_ms, queued, held ? 1 : 0,
++                             ap2cl_answer_ms(g_ap2cl), lateness);
++            }
++        }
++
+         /* Periodic status reporting (only while playing, so a pause does not keep
+            emitting a "playing" status that would revive the sender's play state) */
+         if (g_status == STATUS_PLAYING && !input_ended && now - last > MS2NTP(1000)) {
+@@ -2083,7 +2132,8 @@
+             int want = AP2_FRAMES_PER_CHUNK * ap2_input_bpf - pad_bytes;
+             int n = 0;
+             if (want > 0) {
+-                n = ap2_session_read(g_session, buf + pad_bytes, want, 250);
++                n = ap2_session_read(g_session, buf + pad_bytes, want,
++                                     cfg->ahead_ms > 0 ? 20 : 250);
+                 if (n == -2) {
+                     pthread_mutex_unlock(&g_audio_send_lock);
+                     break;
+@@ -2125,7 +2175,7 @@
+                     }
+                     ap2cl_recover_input_gap(g_ap2cl);
+                     pthread_mutex_unlock(&g_audio_send_lock);
+-                    usleep(1000);
++                    usleep(cfg->ahead_ms > 0 ? 20000 : 1000);
+                     continue;
+                 }
+                 if (starving) {
+@@ -2548,6 +2598,7 @@
+         {"clock-offset-ns", required_argument, 0, 1015},
+         {"clock-rate-ppb", required_argument, 0, 1016},
+         {"nqptp-compat", no_argument,       0, 1019},
++        {"ahead",        required_argument, 0, 1090},
+         {"help",         no_argument,       0, 'h'},
+         {0, 0, 0, 0}
+     };
+@@ -2575,6 +2626,7 @@
+         case 'p': cfg.port = atoi(optarg); break;
+         case 'v': cfg.volume = atoi(optarg); break;
+         case 'l': cfg.splice_depth_ms = atoi(optarg); break;
++        case 1090: cfg.ahead_ms = atoi(optarg); break;
+         case 'D': cfg.dacp_id = optarg; break;
+         case 'R': cfg.active_remote = optarg; break;
+         case 'C': cfg.cmdpipe = optarg; break;
