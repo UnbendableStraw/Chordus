@@ -1,0 +1,9 @@
+# What Live mode runs on. The hashes are those of the arm64 wheels for macOS 14 and Python 3.13.
+catap==0.7.0 --hash=sha256:290c43a992c32389fbf4398e5f064eae6d493bf241be676d7325afd14cb4c590
+mlx==0.32.5 --hash=sha256:4e073e8a5668bb957dbee82a571e7c8379bcd75f0a24a986228d661ab90bcd05
+mlx-metal==0.32.5 --hash=sha256:c662c3543b9c5da2cbe121269cdf099d14447a48dac2d4d3e96965df3629c787
+numpy==2.5.5 --hash=sha256:e0cf407a83118faf0463ade48a4533982f1737c7c58aac29e08855f7d9ad2977
+pyobjc-core==13.1 --hash=sha256:1afdf8c1b153c34f21fe1ec55638752bc319e44cc323b56c3ff330e8e2b4b80c
+pyobjc-framework-cocoa==13.1 --hash=sha256:a1c1de3cdb469d66a7514a4c038f41eb8410f8ae1bbaf5fc56a297cd1607bf7a
+pyobjc-framework-coreaudio==13.1 --hash=sha256:a4bf9b4a66b3ca88a5e6324c924605999e6907136110675a149dd5b8257f6a8c
+soxr==1.2.0 --hash=sha256:0dd13ee4fae09ab295b93378305b925f1c5fa86b55358a8e08c9362425e4c2c0

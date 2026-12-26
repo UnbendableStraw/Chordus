@@ -1,5 +1,5 @@
 #!/bin/bash
-# Rebuilds Chordus.app from this folder. Needs Go 1.24 or newer (brew install go).
+# Rebuilds Chordus.app from this folder. Needs Go (brew install go).
 set -e
 cd "$(dirname "$0")"
 go test .

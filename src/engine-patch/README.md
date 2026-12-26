@@ -10,11 +10,14 @@ What it adds:
 - With `--ptp-shared`, retry a slow answer from the clock service instead of opening a second clock
 - While loading ahead: send full packets (no `TCP_NODELAY`), keep the small send buffer, and drop what is still queued when the connection closes
 
-Build on a Mac:
+Build on a Mac, in this folder:
 
     git clone --recursive https://github.com/music-assistant/airplay-cli && cd airplay-cli
     git checkout 30e4441fcf5ccaf1f610289d59cf06c98600e62c && git submodule update --init --recursive
     patch -p1 < ../chordus-engine.patch
     make STATIC=1 VERSION=0.5.34-chordus3
+    cp bin/cliairplay-macos-arm64 ../../../Chordus.app/Contents/MacOS/cliairplay
+
+Then run `src/build.sh`, which signs the app again.
 
 The copy in Chordus.app was cross-compiled from Linux with zig 0.17.1. `if_ether.h` stands in for one header zig lacks and is not needed on a Mac.

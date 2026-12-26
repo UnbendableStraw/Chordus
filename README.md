@@ -1,22 +1,41 @@
 # Chordus
 
-Plays the separate tracks of a song on separate AirPlay speakers, all starting on the same instant. In Live mode it splits whatever this Mac plays, a few seconds behind.
+A choir of AirPlay speakers. Chordus is a Mac app that plays the separate tracks of a song on separate speakers, all starting on the same instant: one voice per HomePod mini, the bass on the big one. In Live mode it splits whatever your Mac plays into stems and hands those out, a few seconds behind.
+
+- One or more tracks per speaker, on as many speakers as your network can feed. Tested with 18.
+- HomePods glow in the colour of their own track and follow it.
+- Speakers that drop out come back by themselves, at the right place in the song.
+- Works with HomePods and with other AirPlay 2 speakers.
+
+## Install
+
+You need a Mac with Apple silicon. In Terminal:
+
+    git clone https://github.com/UnbendableStraw/Chordus.git
+    cd Chordus
+    ./live/setup.sh
+    open Chordus.app
+
+`live/setup.sh` is only for Live mode, which needs macOS 14.2 or newer. It downloads about 1.6 GB (a Python of its own and the stem model) and keeps about 800 MB, all inside `live/`. Skip that line if you only want to play stems you already have.
+
+If you download the ZIP instead, macOS blocks the app on its first start, because it is not notarized by Apple. Allow it under System Settings > Privacy & Security, or use `git clone`. Keep `Chordus.app` and `live/` in the same folder.
 
 ## Before the first run
 
 1. Plug the Mac into Ethernet if you can. On Wi-Fi every voice crosses the air twice, and 20 voices are a lot for one channel.
 2. In the Home app, open Home Settings > Speakers & TV and allow **Anyone on the Same Network**, with no password. Otherwise the HomePods refuse Chordus.
 3. Unpair any stereo pairs you want to sing separately.
-4. Quit Airfoil, OwnTone and Music Assistant on this Mac. They use the same clock ports.
+4. Quit other AirPlay senders on this Mac, such as Airfoil, OwnTone and Music Assistant. They use the same clock ports.
 
-## Play the show
+## Play a show
 
-1. Open **Chordus.app**. The control page opens in your browser. Allow Local Network and Documents access when macOS asks.
-2. Press **Add all minis**, then add the big HomePod and Danny.
-3. Press **Auto-cast**. Drag a pod onto a track, or use the menus, to change who sings what.
-4. Press **Say name** on a speaker to hear which one it is.
-5. Press **Get speakers ready**, then **Sync check**. Every speaker clicks once a second. If one lags, give it a negative Delay (in ms). If one is early, give it a positive one.
-6. Press **Play on speakers**. Once the song is loaded, the first sound comes about 2 seconds later. Click anywhere on the timeline to start from there. Space bar plays and stops.
+1. Open **Chordus.app**. The control page opens in your browser. Allow Local Network access when macOS asks, and access to the folder Chordus is in.
+2. Press **New show from stems** and choose one audio file per track. Chordus does not come with a song.
+3. Press **Add all minis**, then add your bigger speakers.
+4. Press **Auto-cast**. Drag a pod onto a track, or use the menus, to change who sings what.
+5. Press **Say name** on a speaker to hear which one it is.
+6. Press **Get speakers ready**, then **Sync check**. Every speaker clicks once a second. If one lags, give it a negative Delay (in ms). If one is early, give it a positive one.
+7. Press **Play on speakers**. Once the song is loaded, the first sound comes about 2 seconds later. Click anywhere on the timeline to start from there. Space bar plays and stops.
 
 **Get speakers ready** also loads the song into every speaker. Each card shows how much its speaker holds. Wait until they all say "The whole song is loaded", and Wi-Fi trouble during the take no longer matters. After Stop, the song loads again for the next take.
 
@@ -35,7 +54,7 @@ A part shared by several speakers is turned down on each one, so the balance hol
 5. Press **Stop** to give the Mac its sound back.
 
 - **Stems:** vocals (lead, backing), drums (kick, snare, hi-hat, toms), percussion, bass, guitars (electric, acoustic), keys (piano, organ), synth, strings, brass, saxophone, woodwinds, and Everything else.
-- **Nothing plays twice, nothing gets lost:** a part with a speaker of its own is taken out of its group. Kick on Danny leaves the rest of the kit on Drums. What nobody has goes to **Everything else**, so give that one a speaker too.
+- **Nothing plays twice, nothing gets lost:** a part with a speaker of its own is taken out of its group. Kick on the big speaker leaves the rest of the kit on Drums. What nobody has goes to **Everything else**, so give that one a speaker too.
 - **Muting a stem removes it from the song.** Mute Vocals for karaoke.
 - **Changes** to stems, levels and mutes are heard after the delay, without a gap.
 - **Delay:** how far the speakers are behind the Mac. More delay means more sound waits in the speakers, which helps on weak Wi-Fi. Changing it makes every speaker start again.
@@ -87,14 +106,29 @@ A HomePod that is not part of a stereo pair keeps its own clock and plays silenc
 - **Stuttering:** wait until the cards say the whole song is loaded, then play. HomePods that are downloading an update answer very slowly, so let updates finish first.
 - **A speaker will not finish connecting:** it is probably updating. Press Get speakers ready again later.
 
-## Another song
+## Where shows are kept
 
-Press **New show from stems** and choose one audio file per track. Shows live in `shows/`, one folder each.
+Each show is a folder with its stems and a `show.json`. They live in `shows/` next to the app if that folder exists, otherwise in `Music/Chordus`. Git ignores `shows/`, so your songs and the names of your speakers stay on your Mac.
 
-## What is in here
+## Build it yourself
 
-- `shows/Cara Mia Addio/stems/`: 14 mono WAVs, 44.1 kHz 16-bit, all the same length
-- `live/`: the stem splitter: its scripts in `split/`, the model, and its own Python so nothing has to be installed. Without this folder everything but Live still works. To see how fast your Mac splits, run `live/python/bin/python3 live/split/live.py --bench`
-- Stem model: [MVSep Mega 53-stem BS-RoFormer](https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/tag/v1.0.21) by ZFTurbo and MVSep, MIT licence, cut down to the 21 stems used here. It runs on Apple's [MLX](https://github.com/ml-explore/mlx). The Mac's sound is captured with [catap](https://github.com/sbetko/catap), MIT licence
-- `src/`: source and `build.sh`. `src/splitting/` holds the scripts that split this song
-- AirPlay engine: [cliairplay](https://github.com/music-assistant/airplay-cli) v0.5.34 from Music Assistant with changes for Chordus (loading ahead, held starts, patience with slow speakers, fuller packets), GPL-3.0. The changes are in `src/engine-patch/`, the licences in `src/engine-licence/`
+    ./src/build.sh
+
+This runs the tests and puts a fresh build into `Chordus.app`. It needs [Go](https://go.dev/dl/) (`brew install go`) and Xcode's command line tools. The AirPlay engine inside the app is a separate program: [src/engine-patch](src/engine-patch) says how to build that one.
+
+| Folder | What is in it |
+|---|---|
+| `Chordus.app` | The app, ready to run |
+| `src/` | Its source, in Go, with the control page in `src/ui/` |
+| `src/engine-patch/` | The changes to the AirPlay engine |
+| `src/splitting/` | The scripts that split the first song Chordus was made for, kept as an example |
+| `live/` | The stem splitter for Live mode. To see how fast your Mac splits: `live/python/bin/python3 live/split/live.py --bench` |
+
+## Credits and licences
+
+- **AirPlay engine:** [cliairplay](https://github.com/music-assistant/airplay-cli) v0.5.34 from Music Assistant, with changes for Chordus (loading ahead, held starts, patience with slow speakers, fuller packets). GPL-3.0. The changes are in `src/engine-patch/`, the licences in `src/engine-licence/`.
+- **Stem model:** [MVSep Mega 53-stem BS-RoFormer](https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/tag/v1.0.21) by ZFTurbo and MVSep, MIT licence, cut down to the 21 stems used here.
+- **Live mode** also runs on Apple's [MLX](https://github.com/ml-explore/mlx) and captures the Mac's sound with [catap](https://github.com/sbetko/catap), both MIT licence. The full list is in [live/README.md](live/README.md).
+- **Go** and golang.org/x/net are part of the app: `src/GO-LICENSE.txt`.
+
+Not affiliated with Apple. HomePod, AirPlay and Mac are trademarks of Apple Inc.

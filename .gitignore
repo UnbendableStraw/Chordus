@@ -1,0 +1,18 @@
+# macOS
+.DS_Store
+__MACOSX/
+*.zip
+
+# Songs, casts and speaker names stay on your own Mac
+/shows/
+
+# Fetched by live/setup.sh, about 800 MB
+/live/python/
+/live/python.new/
+/live/model/
+/live/model.new/
+/live/download/
+__pycache__/
+
+# Upstream engine source, when you rebuild it
+/src/engine-patch/airplay-cli/

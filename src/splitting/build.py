@@ -30,7 +30,7 @@ for k,parts in P.items():
         m+=f*min(e/(q+1e-12),1.41)
     mono[k]=m
 pk=max(abs(v).max() for v in mono.values()); print('peaks',{k:round(float(abs(v).max()/pk),3) for k,v in mono.items()})
-out='/home/claude/chordus/dist/shows/Cara Mia Addio'; os.makedirs(out+'/stems',exist_ok=True)
+out='shows/Cara Mia Addio'; os.makedirs(out+'/stems',exist_ok=True)
 rng=np.random.default_rng(0)
 meta=[('lead','Prima Donna','Lead soprano, 0:49 to 1:38 and 2:13 to the end','voice',True,'#ff5a4a','01 Prima Donna'),
 ('t4','Turret 1: melody','The tune that opens the song, then the trills up high','voice',True,'#ffb347','02 Turret 1 melody'),
