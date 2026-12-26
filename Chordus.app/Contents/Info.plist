@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Chordus</string>
+<key>CFBundleDisplayName</key><string>Chordus</string>
+<key>CFBundleIdentifier</key><string>com.nicsfix.chordus</string>
+<key>CFBundleExecutable</key><string>Chordus</string>
+<key>CFBundleIconFile</key><string>Chordus</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>1.5</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>LSMinimumSystemVersion</key><string>13.0</string>
+<key>LSUIElement</key><true/>
+<key>LSAppNapIsDisabled</key><true/>
+<key>NSLocalNetworkUsageDescription</key><string>Chordus finds your AirPlay speakers and plays to them.</string>
+<key>NSBonjourServices</key><array><string>_airplay._tcp</string><string>_raop._tcp</string></array>
+<key>NSAudioCaptureUsageDescription</key><string>In Live mode, Chordus listens to what this Mac plays, splits it into stems and sends them to your speakers.</string>
+<key>NSDocumentsFolderUsageDescription</key><string>Chordus keeps its shows next to the app.</string>
+<key>NSDesktopFolderUsageDescription</key><string>Chordus keeps its shows next to the app.</string>
+<key>NSDownloadsFolderUsageDescription</key><string>Chordus keeps its shows next to the app.</string>
+</dict></plist>
