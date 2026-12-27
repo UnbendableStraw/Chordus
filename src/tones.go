@@ -36,3 +36,20 @@ func chimePCM() []int16 {
 	}
 	return append(out, make([]int16, rate/5)...)
 }
+
+// tonePCM is the test tone of the room view: three soft notes, with enough overtones to
+// hear where they come from.
+func tonePCM() []int16 {
+	const note, gap = rate * 38 / 100, rate * 8 / 100
+	var out []int16
+	for range 3 {
+		for i := range note {
+			t, left := float64(i)/rate, float64(note-i)/rate
+			env := math.Min(1, math.Min(t*80, left*40))
+			w := 2 * math.Pi * 440 * t
+			out = append(out, clip(8000*env*(math.Sin(w)+0.4*math.Sin(2*w)+0.25*math.Sin(4*w))))
+		}
+		out = append(out, make([]int16, gap)...)
+	}
+	return append(out, make([]int16, rate/5)...)
+}

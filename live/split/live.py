@@ -1,10 +1,10 @@
-"""Hears what this Mac plays, splits it into stems, and hands the stems to Chordus.
+"""Hears what this Mac plays, takes it apart, and hands the pieces to Chordus.
 
 stdin   one JSON object per line: {"delay": seconds}. The end of stdin ends the helper.
-stdout  blocks of stems: "CHOR", int64 number of the first sample, uint32 stems,
-        uint32 samples, then the stems one after the other as 32-bit floats, mono.
-        The last stem is the whole mix.
-stderr  JSON lines: {"hello": [stems], "origin": wall-clock ms of sample 0},
+stdout  blocks of pieces: "CHOR", int64 number of the first sample, uint32 pieces,
+        uint32 samples, then the pieces one after the other as 32-bit floats, mono.
+        Together the pieces are the whole music.
+stderr  JSON lines: {"hello": [pieces], "origin": wall-clock ms of sample 0},
         {"status": {...}}, {"error": "..."}; anything else is for the log.
 """
 import argparse
@@ -22,7 +22,7 @@ sys.path.insert(0, HERE)
 
 import numpy as np
 
-from stream import RATE, Splitter
+from stream import RATE, Splitter, frames
 
 say_lock = threading.Lock()
 
@@ -152,6 +152,7 @@ class Tap(threading.Thread):
             self.error = f"Capturing this Mac's sound needs macOS 14.2 or newer ({e})."
             return
         wait, patience = 0.5, 6
+        looked = 0.0
         while not self.quit.is_set():
             self.ear.fresh()
             s = None
@@ -165,8 +166,10 @@ class Tap(threading.Thread):
                     if s.capture_failed:
                         note("the capture broke off, probably because the output device changed")
                         break
-                    with objc.autorelease_pool():
-                        self.look(catap)
+                    if time.time() - looked >= 1.9:     # asking macOS takes a while
+                        looked = time.time()
+                        with objc.autorelease_pool():
+                            self.look(catap)
                     if self.hush and time.time() - began > patience:
                         # A permission given after the start only counts for a new tap.
                         note("only silence so far; trying again")
@@ -235,42 +238,65 @@ class File(threading.Thread):
 # ---- what takes it apart ----------------------------------------------------
 
 
+class Level:
+    """One way of splitting: how long a window, how far ahead, how much work against the
+    other levels, and the seconds a step takes on this Mac."""
+
+    def __init__(self, name, window, look, work, cost=1.0):
+        self.name, self.window, self.look, self.work, self.cost = name, window, look, work, cost
+
+
 class Brain:
-    """The stem model on the graphics chip."""
+    """The chain of stem models on the graphics chip."""
 
     name = "BS-RoFormer on the GPU"
+    levels = ()                 # the best one first
 
     def __init__(self, folder):
         import mlx.core as mx
-        import model
+        import chain
         self.mx = mx
-        mx.set_cache_limit(1 << 30)
+        mx.set_cache_limit(2 << 30)
         note(f"mlx {mx.__version__}, {mx.default_device()}")
-        self.m = model.Model(folder)
-        self.stems = self.m.stems
+        self.chain = chain.Chain(folder)
+        self.pieces = chain.PIECES
+        self.levels = [Level(*v) for v in self.chain.levels]
 
-    def __call__(self, x, a, b):
-        y = self.m.split(self.mx.array(x), a, b)
-        self.mx.eval(y)
-        return np.array(y)
+    def __call__(self, x, a, b, level, go_on=lambda part: True):
+        y = self.chain(self.mx.array(x), a, b, level.name, go_on)
+        return None if y is None else np.array(y)
+
+    def lose(self, level, why):
+        """Does without a level that does not work here. The lightest one has to."""
+        if level is self.levels[-1]:
+            raise why
+        note(f"{level.name} splitting does not work here: {type(why).__name__}: {why}")
+        self.levels.remove(level)
 
 
-class Bands:
-    """Stands in for the model in tests: every stem is a slice of the spectrum."""
+class Bands(Brain):
+    """Stands in for the models in tests: every piece is a slice of the spectrum."""
 
     name = "test bands"
 
-    def __init__(self, stems, cost):
-        self.stems, self.cost = stems, cost
+    def __init__(self, folder, cost):
+        import pieces
+        self.pieces = pieces.PIECES
+        self.levels = [Level("best", 12.0, 2.0, 9, cost * 9), Level("good", 12.0, 1.5, 4.5, cost * 4.5), Level("quick", 6.0, 0.3, 1, cost)]
+        self.slow = 1.0             # a test can make the chip busy
 
-    def __call__(self, x, a, b):
+    def __call__(self, x, a, b, level, go_on=lambda part: True):
         t = time.time()
-        f = np.fft.rfft(x, axis=1)
-        k = len(self.stems) + 1             # the last slice belongs to nobody
+        f = np.fft.rfft(x.mean(axis=0))
+        k = len(self.pieces)
         edge = np.geomspace(60, 16000, k - 1) * x.shape[1] / RATE
-        which = np.searchsorted(edge, np.arange(f.shape[1]))
-        y = np.stack([np.fft.irfft(np.where(which == i, f, 0), n=x.shape[1], axis=1)[:, a:b] for i in range(k - 1)])
-        time.sleep(max(0, self.cost - (time.time() - t)))
+        which = np.searchsorted(edge, np.arange(len(f)))
+        y = np.stack([np.fft.irfft(np.where(which == i, f, 0), n=x.shape[1])[a:b] for i in range(k)])
+        spent = time.time() - t
+        for i in range(1, 13):
+            time.sleep(max(0, level.cost * self.slow - spent) / 12)
+            if i < 12 and not go_on(i / 12):
+                return None
         return y.astype(np.float32)
 
 
@@ -278,82 +304,174 @@ class Bands:
 
 
 class Pace:
-    """How much sound to take per step. More delay lets the chip rest longer."""
+    """Which level to work at, and how much music to take per step.
 
-    def __init__(self, look):
-        self.look, self.cost, self.delay = look, 0.0, 5.0
+    A step has to be done before the next one is due, and what it finds has to reach the
+    speakers in time. What remains of the delay waits in the speakers and carries them
+    over trouble with the Wi-Fi.
+    """
 
-    def learn(self, seconds):
-        self.cost = seconds if not self.cost else max(seconds, self.cost * 0.9 + seconds * 0.1)
+    KEEP = 2.0          # seconds of the delay the speakers get in any case
+    LAST = 1.1          # and what they can do with for once
 
-    def hop(self):
-        room = self.delay - 2.0 - self.look - self.cost      # two seconds stay in the speakers
-        easy, least = self.cost / 0.5, self.cost / 0.85
-        return max(0.4, least, min(easy, room))
+    def __init__(self, levels, delay):
+        self.levels, self.delay = levels, delay         # the best level comes first
+        self.slow = 1.0                                 # the chip now, against when it was measured
+        self.at, self.fine = 0, None
+        self.patience, self.rose = 12.0, None
+
+    def cost(self, level):
+        return level.cost * self.slow
+
+    def learn(self, level, seconds):
+        now = seconds / level.cost
+        self.slow = max(now, self.slow * 0.85 + now * 0.15)
+
+    def spare(self, level):
+        """Time a heavier level leaves for splitting the same music the quick way, should the
+        chip turn out to be busy halfway."""
+        quick = self.levels[-1]
+        return 0 if level is quick else 2 * self.cost(quick)
+
+    def need(self, level):
+        """The shortest delay a level can work with, the way the chip runs now."""
+        c = self.cost(level)
+        return self.KEEP + self.spare(level) + level.look + c + c / 0.8
+
+    def usual(self, level):
+        """The same when nothing else keeps the chip busy."""
+        now, self.slow = self.slow, min(1.0, self.slow)
+        need, self.slow = self.need(level), now
+        return need
+
+    def hop(self, level):
+        c = self.cost(level)
+        room = self.delay - self.KEEP - self.spare(level) - level.look - c
+        wifi = min(3.0, max(0.0, (self.delay - 7) / 3))
+        return max(0.4, c / 0.8, min(c / 0.6, room - wifi, level.window - level.look - 2.5))
+
+    def drop(self, slow):
+        """A step was given up: on with the lightest level."""
+        self.slow, self.at, self.fine = slow, len(self.levels) - 1, None
+
+    def choose(self, now):
+        """Down to a lighter level at once, up again when there has been room for a while.
+        If that was too early, it takes longer the next time."""
+        fits = [i for i, v in enumerate(self.levels) if self.need(v) <= self.delay]
+        want = fits[0] if fits else len(self.levels) - 1
+        if self.rose is not None and now - self.rose > 60:
+            self.patience, self.rose = 12.0, None
+        if want >= self.at:
+            if want > self.at and self.rose is not None:
+                self.patience, self.rose = min(180.0, self.patience * 3), None
+            self.at, self.fine = want, None
+        elif self.fine is None:
+            self.fine = now
+        elif now - self.fine > self.patience:
+            self.at, self.fine, self.rose = want, None, now
+        return self.levels[self.at]
+
+
+def measure(brain, pace, rounds):
+    """How long a step takes at every level, tried out on noise. Without a number of rounds
+    only the lightest level is measured and the best one that has a chance, for a quick start."""
+    noise = np.random.default_rng(1).normal(0, 0.1, (2, RATE * 13)).astype(np.float32)
+
+    def run(v, n):
+        w, look = frames(v.window), frames(v.look)
+        for i in range(n):
+            t = time.time()
+            brain(noise[:, :w], w - look - frames(min(4.0, v.window / 2)), w - look, v)
+            v.cost = time.time() - t        # the first round also gets the chip ready
+            note(f"{v.name}: a step takes {v.cost * 1000:.0f} ms" + ("" if i else ", the first time"))
+
+    def guess(by):
+        for v in brain.levels[:-1]:
+            v.cost = by.cost * v.work / by.work
+
+    quick = brain.levels[-1]
+    run(quick, rounds or 2)
+    guess(quick)
+    for v in brain.levels[:-1]:
+        if rounds or pace.need(v) < 20:
+            try:
+                run(v, rounds or 2)
+            except Exception as e:
+                brain.lose(v, e)
+                continue
+            if not rounds:
+                guess(v)
+                break
+    for v in brain.levels:
+        note(f"{v.name} splitting needs {pace.need(v):.1f} s of delay")
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default=os.path.join(HERE, "..", "model"))
-    ap.add_argument("--delay", type=float, default=5.0)
-    ap.add_argument("--window", type=float, default=6.0)
-    ap.add_argument("--look", type=float, default=0.25)
+    ap.add_argument("--delay", type=float, default=12.0)
     ap.add_argument("--file", help="split this WAV instead of the Mac's sound")
     ap.add_argument("--drift", type=float, default=0.0)
-    ap.add_argument("--bands", type=float, help="no model, a test splitter that takes this many seconds")
-    ap.add_argument("--bench", action="store_true", help="measure the model on this Mac and end")
+    ap.add_argument("--bands", type=float, help="no models, a test splitter that takes this many seconds")
+    ap.add_argument("--bench", action="store_true", help="measure the models on this Mac and end")
     o = ap.parse_args()
 
     out = os.fdopen(os.dup(1), "wb", buffering=0)
-    os.dup2(2, 1)                           # a stray print must not land between the stems
+    os.dup2(2, 1)                           # a stray print must not land between the pieces
     signal.signal(signal.SIGINT, signal.SIG_IGN)
-    pace = Pace(o.look)
-    pace.delay = o.delay
+    orders = {"delay": o.delay}
 
-    def orders():
+    def listen():
         for line in sys.stdin:
             try:
-                pace.delay = float(json.loads(line).get("delay", pace.delay))
+                m = json.loads(line)
+                orders["delay"] = float(m.get("delay", orders["delay"]))
+                if "busy" in m and o.bands is not None:
+                    brain.slow = float(m["busy"])
             except ValueError:
                 pass
         os._exit(0)
 
     if not o.bench:
-        threading.Thread(target=orders, daemon=True).start()
+        threading.Thread(target=listen, daemon=True).start()
 
-    if o.bands is not None:
-        with open(os.path.join(o.model, "model.json")) as f:
-            brain = Bands(json.load(f)["stems"], o.bands)
-    else:
-        try:
-            brain = Brain(o.model)
-        except Exception as e:
-            say(error=f"The stem model did not load: {type(e).__name__}: {e}")
-            sys.exit(1)
-    sp = Splitter(brain, brain.stems, window=o.window, look=o.look)
+    try:
+        brain = Bands(o.model, o.bands) if o.bands is not None else Brain(o.model)
+    except Exception as e:
+        say(error=f"The stem models did not load: {type(e).__name__}: {e}")
+        sys.exit(1)
+    pace = Pace(brain.levels, o.delay)
 
-    # Two rounds on noise: the first one also compiles.
-    x = np.random.default_rng(1).normal(0, 0.1, (2, sp.window)).astype(np.float32)
-    for i in range(6 if o.bench else 3):
-        t = time.time()
-        brain(x, sp.window - 3 * RATE // 512 * 512, sp.window - 512 * 40)
-        t = time.time() - t
-        note(f"one step takes {t * 1000:.0f} ms")
-        if i:
-            pace.learn(t)
+    measure(brain, pace, 3 if o.bench else 0)
     if o.bench:
         return
+    level = pace.choose(time.time())
+    began = 0.0
+
+    def go_on(part):
+        """Asked between the models of a step, of which `part` is done. If the chip has got so
+        busy that the rest would come too late, the same music is split the quick way."""
+        spent = time.time() - began
+        slow = spent / part / level.cost
+        late = ear.origin + sp.done / RATE + pace.delay - pace.LAST - 2 * brain.levels[-1].cost * slow
+        if level is brain.levels[-1] or part < 0.2 or began + spent / part <= late:
+            return True
+        pace.drop(slow)
+        return False
+
+    sp = Splitter(lambda x, a, b: brain(x, a, b, level, go_on), brain.pieces, max(v.window for v in brain.levels), level.look)
     ear = Ear(sp.mix)
     src = File(ear, o.file, o.drift) if o.file else Tap(ear)
-    say(hello=brain.stems + ["mix"], origin=ear.origin * 1000)
+    say(hello=brain.pieces, origin=ear.origin * 1000)
     src.start()
 
-    told, busy, late, steps = 0.0, 0.0, 0.0, 0
-    began = time.time()
+    told, busy, late, steps, hop, moved = 0.0, 0.0, 0.0, 0, 1.0, 0.0
 
     def tell():
-        state = {"state": "ready", "model": brain.name, "stepMs": round(pace.cost * 1000), "busy": round(busy, 2),
-                 "latency": round(late, 2), "skipped": round(sp.skipped / RATE, 1), "hears": time.time() - ear.heard < 1.5,
+        state = {"state": "ready", "model": brain.name, "level": level.name, "busy": round(busy, 2),
+                 "need": round(pace.need(brain.levels[-1]), 1), "best": round(pace.usual(brain.levels[0]), 1),
+                 "stepMs": round(pace.cost(level) * 1000), "latency": round(late, 2),
+                 "skipped": round(sp.skipped / RATE, 1), "hears": time.time() - ear.heard < 1.5,
                  "hush": src.hush, "apps": src.apps}
         if src.error:
             state.update(state="error", text=src.error)
@@ -362,29 +480,44 @@ def main():
     tell()
     while True:
         ear.pulse()
-        hop = pace.hop()
+        now = time.time()
+        if pace.delay != orders["delay"]:
+            pace.delay, moved = orders["delay"], now
+        was, level = level, pace.choose(now)
+        if was is not level:
+            note(f"{level.name} splitting now: a step takes {pace.cost(level) * 1000:.0f} ms, the delay is {pace.delay:g} s")
+        sp.set(level.window, level.look)
+        hop = pace.hop(level)
         with ear.lock:
             go = sp.ready(int(hop * RATE))
-        now = time.time()
         if now - told > 1:
             told = now
             tell()
-            if steps and steps % 100 == 0:
-                note(f"step {pace.cost * 1000:.0f} ms every {hop:.2f} s, clock slips {ear.slips}, pads {ear.pads}")
         if not go:
             time.sleep(0.01)
             continue
-        t = time.time()
-        first, y, dry = sp.step(ear.lock)
-        cost = time.time() - t
+        began, skipped = time.time(), sp.skipped
+        try:
+            first, y = sp.step(ear.lock, pace.delay - 1)
+        except Exception as e:
+            brain.lose(level, e)
+            pace.drop(pace.slow)
+            continue
+        cost = time.time() - began
+        if began - moved < 10:
+            sp.skipped = skipped        # the speakers start again after a new delay and miss nothing
+        if y is None:
+            note(f"the chip is busy: {cost:.1f} s for part of a {level.name} step")
+            continue
         if sp.worked:
-            pace.learn(cost)
-        busy = busy * 0.8 + 0.2 * min(1, cost / max(hop, cost))
+            pace.learn(level, cost)
+        busy = busy * 0.6 + 0.4 * min(1, cost / max(hop, cost))
         late = max(late * 0.9, time.time() - ear.origin - first / RATE)
         steps += 1
-        y = np.concatenate([y, dry[None]]).astype(np.float32)
-        head = b"CHOR" + struct.pack("<qII", first, y.shape[0], y.shape[1])
-        data = memoryview(head + y.tobytes())
+        if steps % 60 == 0:
+            note(f"{level.name}: {pace.cost(level) * 1000:.0f} ms every {hop:.1f} s, clock slips {ear.slips}, pads {ear.pads}")
+        y = y.astype(np.float32, copy=False)
+        data = memoryview(b"CHOR" + struct.pack("<qII", first, y.shape[0], y.shape[1]) + y.tobytes())
         try:
             while data:
                 data = data[out.write(data):]

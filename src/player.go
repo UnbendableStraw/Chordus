@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os/exec"
@@ -10,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -24,6 +26,9 @@ type SpeakerPrefs struct {
 	TrimMS float64 `json:"trimMs"`
 	Name   string  `json:"name,omitempty"`
 	Mode   string  `json:"mode,omitempty"` // empty: Chordus decides
+	// Where it stands in the room, from 0 to 1: left to right and top to bottom. Nil: not placed.
+	X *float64 `json:"x,omitempty"`
+	Y *float64 `json:"y,omitempty"`
 }
 
 // Player runs the group: one session per speaker, all started on the same instant.
@@ -42,7 +47,7 @@ type Player struct {
 	lastLog   map[string]string // what the engine said when a speaker failed
 	tryMode   string            // set while a sound test runs
 	phase     string            // idle, connecting, ready, starting, playing
-	what      string            // show, sync, identify
+	what      string            // show, sync, identify, tone
 	message   string
 	startMS   int64 // when the first sample after the pre-roll is heard
 	from      float64
@@ -50,8 +55,13 @@ type Player struct {
 	run       int // bumped by every play or stop; stale work checks it
 	op        sync.Mutex
 	live      *Live
+	score     []*turn   // live: who plays what, and from when on
+	front     int64     // live: the sample up to which stems are handed out
+	dir       *director // live: casts by what plays
+	castLog   []string
 	lastCrash time.Time
 	diary     netDiary
+	seats     atomic.Int64 // live: feeds so far, so that each gets its own turn
 }
 
 func (p *Player) setPhase(phase, msg string) {
@@ -128,7 +138,7 @@ func (p *Player) members() []string {
 	var ids []string
 	if p.show != nil {
 		for id, c := range p.show.Cast {
-			if len(c.Tracks) > 0 {
+			if len(c.Tracks) > 0 || p.show.Live && p.show.Follow {
 				ids = append(ids, id)
 			}
 		}
@@ -146,6 +156,17 @@ func (p *Player) volumeOf(id string) int {
 		}
 	}
 	return 40
+}
+
+// sendVolume tells a speaker its volume of this moment. Several may be under way at once
+// when a slider moves; whichever comes last still sends the newest value.
+func (p *Player) sendVolume(s *session) {
+	s.volMu.Lock()
+	defer s.volMu.Unlock()
+	p.mu.Lock()
+	v := p.volumeOf(s.sp.ID)
+	p.mu.Unlock()
+	s.setVolume(v)
 }
 
 // knock says how hard connect tries.
@@ -189,6 +210,10 @@ func (p *Player) connect(run int, ids []string, how knock) (ready []*session, co
 					return
 				}
 				s.close() // it needs another kind of connection now
+			} else if s != nil { // it ended by itself: keep what it said about that
+				p.mu.Lock()
+				p.keepLog(s, "connection ended")
+				p.mu.Unlock()
 			}
 			if skip {
 				ch <- res{nil, false}
@@ -612,14 +637,16 @@ func (p *Player) showSource(from float64) source {
 		shift := int64(preRoll) + p.trimFrames(id)
 		var room float64
 		var roomFor string
+		var low lowEnd
 		return func(n int64, b []byte) bool {
 			p.mu.Lock()
 			var ids []string
+			lfe := 0
 			if c := sh.Cast[id]; c != nil {
-				ids = append(ids, c.Tracks...)
+				ids, lfe = append(ids, c.Tracks...), c.LFE
 			}
-			shared := sh.sharing()
-			key := fmt.Sprint(ids)
+			shared := sh.sharingFor(id)
+			key := fmt.Sprint(ids, lfe)
 			for _, t := range ids {
 				if tr := sh.track(t); tr != nil {
 					key += fmt.Sprint(tr.GainDB, tr.Mute, shared[t])
@@ -627,7 +654,7 @@ func (p *Player) showSource(from float64) source {
 			}
 			if key != roomFor {
 				p.mu.Unlock()
-				r := sh.headroom(ids, shared)
+				r := sh.headroom(ids, shared, lfe)
 				p.mu.Lock()
 				if roomFor == "" {
 					room = r
@@ -635,7 +662,12 @@ func (p *Player) showSource(from float64) source {
 				room, roomFor = min(r, 1), key
 			}
 			// Nothing before the chosen start: what falls there stays silent.
-			more := sh.mixInto(mix, at+n-shift, ids, shared)
+			more := at+n-shift < sh.frames
+			if lfe > 0 {
+				low.block(mix, at+n-shift, lfe, func(dst []float64, at int64) { sh.mixInto(dst, at, ids, shared) })
+			} else {
+				sh.mixInto(mix, at+n-shift, ids, shared)
+			}
 			if light != nil {
 				sh.mixInto(ahead, at+n-shift+glowLead, ids, shared)
 			}
@@ -669,8 +701,11 @@ func (p *Player) partSig(id string) string {
 	if p.show == nil || p.show.Live || p.show.Cast[id] == nil || len(p.show.Cast[id].Tracks) == 0 {
 		return "" // live audio is mixed as it goes out, so there is nothing to compare
 	}
-	n := p.show.sharing()
+	n := p.show.sharingFor(id)
 	sig := p.show.dir
+	if hz := p.show.Cast[id].LFE; hz > 0 {
+		sig += fmt.Sprint("|below ", hz)
+	}
 	for _, t := range p.show.Cast[id].Tracks {
 		if tr := p.show.track(t); tr != nil {
 			sig += fmt.Sprintf("|%s %g %v %d", t, tr.GainDB, tr.Mute, n[t])
@@ -1312,7 +1347,45 @@ func (p *Player) finishAfter(run int, end time.Time) {
 
 // Identify makes one speaker say its own name.
 func (p *Player) Identify(id string) {
-	run := p.begin()
+	p.callOne(p.begin(), id, "identify", func(name string) ([]int16, string) {
+		return append(chimePCM(), p.speak(name)...), name + " is speaking."
+	})
+}
+
+// Tone plays the test tone on one speaker. It never interrupts music: only another tone.
+func (p *Player) Tone(id string) error {
+	run, err := p.claimTone()
+	if err != nil {
+		return err
+	}
+	go func() {
+		p.callOne(run, id, "tone", func(name string) ([]int16, string) {
+			return tonePCM(), name + " plays the test tone."
+		})
+		p.mu.Lock()
+		if p.run == run && p.what == "tone" {
+			p.what = ""
+		}
+		p.mu.Unlock()
+	}()
+	return nil
+}
+
+// claimTone begins a run for a test tone, unless something else is going on. Looking and
+// beginning happen under one lock, so a start in between is not cut off.
+func (p *Player) claimTone() (int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.phase != "idle" && p.phase != "ready" && p.what != "tone" {
+		return 0, errors.New("Something is playing. Press Stop first, then click a speaker for its test tone.")
+	}
+	p.run++
+	p.startMS, p.what = 0, "tone"
+	return p.run, nil
+}
+
+// callOne plays one short sound on one speaker and lets go of it if the show does not need it.
+func (p *Player) callOne(run int, id, what string, sound func(name string) (pcm []int16, msg string)) {
 	p.op.Lock()
 	defer p.op.Unlock()
 	if p.stale(run) {
@@ -1325,11 +1398,11 @@ func (p *Player) Identify(id string) {
 		return
 	}
 	p.mu.Lock()
-	p.what = "identify"
+	p.what = what
 	p.mu.Unlock()
 	p.setPhase("connecting", "Calling "+sp.Name+"…")
-	pcm := append(chimePCM(), p.speak(sp.Name)...)
-	if err := p.sayOne(run, sp, pcm, sp.Name+" is speaking."); err != nil {
+	pcm, msg := sound(sp.Name)
+	if err := p.sayOne(run, sp, pcm, msg); err != nil {
 		p.afterFailure(err)
 		return
 	}

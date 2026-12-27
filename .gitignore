@@ -16,3 +16,6 @@ __pycache__/
 
 # Upstream engine source, when you rebuild it
 /src/engine-patch/airplay-cli/
+
+# What src/release.sh makes
+/out/

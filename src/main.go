@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -31,7 +32,7 @@ import (
 //go:embed ui
 var uiFS embed.FS
 
-const version = "1.5"
+const version = "1.8.1"
 
 // liveKey is what the page calls the show that has no song.
 const liveKey = "*live*"
@@ -41,6 +42,7 @@ type app struct {
 	root     string // folder with one folder per show
 	readOnly bool
 	net      netCheck
+	models   *modelStore
 	history  ring
 	lastPoll atomic.Int64
 	bye      atomic.Int64
@@ -75,6 +77,32 @@ func takeOver(url string, port int) net.Listener {
 		}
 	}
 	return nil
+}
+
+// supportDir holds what Chordus keeps for itself, such as the stem models.
+func supportDir() string {
+	if dir, err := os.UserConfigDir(); err == nil { // Library/Application Support on a Mac
+		return filepath.Join(dir, "Chordus")
+	}
+	return ""
+}
+
+// older tells whether version a, like "1.7", came before version b.
+func older(a, b string) bool {
+	as, bs := strings.Split(a, "."), strings.Split(b, ".")
+	for i := range max(len(as), len(bs)) {
+		var x, y int
+		if i < len(as) {
+			x, _ = strconv.Atoi(as[i])
+		}
+		if i < len(bs) {
+			y, _ = strconv.Atoi(bs[i])
+		}
+		if x != y {
+			return x < y
+		}
+	}
+	return false
 }
 
 func findShows(exe string) string {
@@ -125,11 +153,11 @@ func main() {
 		if r, e := http.Get(url + "api/hello"); e == nil {
 			b, _ := io.ReadAll(r.Body)
 			if strings.HasPrefix(string(b), "chordus") {
-				if string(b) != "chordus "+version {
+				if older(strings.TrimSpace(strings.TrimPrefix(string(b), "chordus")), version) {
 					ln = takeOver(url, *port)
 				}
 				if ln == nil {
-					openBrowser(url) // already running: just show it
+					openBrowser(url) // the same or a newer one runs already: just show it
 					return
 				}
 			}
@@ -155,7 +183,7 @@ func main() {
 		exec.Command("/usr/bin/caffeinate", "-i", "-s", "-w", strconv.Itoa(os.Getpid())).Start()
 	}
 
-	split := findHelper(exe)
+	split := findHelper(exe, supportDir())
 	if *helper != "" {
 		split = strings.Fields(*helper)
 	}
@@ -163,6 +191,8 @@ func main() {
 	a.Player = &Player{engine: *engine, tmp: tmp, disc: newDiscovery(), clock: &clockDaemon{},
 		prefs: map[string]*SpeakerPrefs{}, sessions: map[string]*session{}, starting: map[string]bool{},
 		failed: map[string]string{}, lastLog: map[string]string{}, phase: "idle", latencyMS: 1500, live: newLive(split)}
+	a.live.arrive = a.Player.arrive
+	a.models = newModelStore(split, modelsURL)
 	log.SetOutput(io.MultiWriter(os.Stderr, &a.history))
 	a.savePrefs = a.savePrefsLocked
 	a.clock.onDeaf = func(ip string) { go a.deaf(ip) }
@@ -211,21 +241,28 @@ func (a *app) quitWhenUnused() {
 	a.lastPoll.Store(time.Now().Add(30 * time.Second).Unix())
 	for range time.Tick(2 * time.Second) {
 		a.mu.Lock()
-		busy := len(a.sessions) > 0 || a.phase == "connecting" || a.phase == "starting" || a.phase == "playing"
+		phase, held := a.phase, len(a.sessions) > 0
 		a.mu.Unlock()
 		idle := time.Now().Unix() - a.lastPoll.Load()
-		limit := int64(300)
-		if a.bye.Load() > a.lastPoll.Load()-1 {
-			limit = 8
-		}
-		if busy {
-			limit = 1800
-		}
-		if idle > limit {
+		if limit := idleLimit(phase, held, a.bye.Load() > a.lastPoll.Load()-1); limit > 0 && idle > limit {
 			a.quitOnce.Do(func() { close(a.quit) })
 			return
 		}
 	}
+}
+
+// idleLimit is how many seconds Chordus stays without a page, 0 meaning for good: closing
+// the page must not end the music.
+func idleLimit(phase string, held, bye bool) int64 {
+	switch {
+	case phase == "playing":
+		return 0
+	case held || phase == "connecting" || phase == "starting":
+		return 1800
+	case bye:
+		return 8
+	}
+	return 300
 }
 
 func (a *app) showNames() []string {
@@ -249,7 +286,7 @@ func (a *app) openShow(name string) error {
 			return err
 		}
 		a.mu.Lock()
-		a.show, a.message = sh, ""
+		a.show, a.message, a.score, a.dir = sh, "", nil, nil
 		a.mu.Unlock()
 		return nil
 	}
@@ -260,7 +297,7 @@ func (a *app) openShow(name string) error {
 				return err
 			}
 			a.mu.Lock()
-			a.show, a.message = sh, ""
+			a.show, a.message, a.score, a.dir = sh, "", nil, nil
 			a.mu.Unlock()
 			return nil
 		}
@@ -278,7 +315,14 @@ func (a *app) saved() error {
 
 func (a *app) savePrefsLocked() {
 	if b, err := json.MarshalIndent(a.prefs, "", "  "); err == nil {
-		os.WriteFile(filepath.Join(a.root, "speakers.json"), append(b, '\n'), 0o644)
+		// Through a second file, so that a crash halfway leaves the old one whole.
+		tmp := filepath.Join(a.root, ".speakers.json.tmp")
+		if err = os.WriteFile(tmp, append(b, '\n'), 0o644); err == nil {
+			err = os.Rename(tmp, filepath.Join(a.root, "speakers.json"))
+		}
+		if err != nil {
+			log.Printf("could not save the speakers' settings: %v", err)
+		}
 	}
 }
 
@@ -298,6 +342,10 @@ type speakerView struct {
 	Loaded float64 `json:"loaded,omitempty"` // seconds the speaker holds while it waits
 	Ahead  float64 `json:"ahead,omitempty"`  // seconds it holds beyond what sounds now
 	Glows  bool    `json:"glows,omitempty"`  // has Sound Glow (HomePod software 27.2, not the first HomePod)
+
+	// Where it stands in the room.
+	X *float64 `json:"x,omitempty"`
+	Y *float64 `json:"y,omitempty"`
 }
 
 func (a *app) state(withShow bool) map[string]any {
@@ -314,6 +362,7 @@ func (a *app) state(withShow bool) map[string]any {
 		v.Mode, v.Glows = modeFor(sp, ""), sp.hasGlow()
 		if pr := a.prefs[sp.ID]; pr != nil {
 			v.TrimMS, v.Mode, v.Chosen = pr.TrimMS, modeFor(sp, pr.Mode), pr.Mode != ""
+			v.X, v.Y = pr.X, pr.Y
 		}
 		if a.starting[sp.ID] {
 			v.State = "connecting"
@@ -355,6 +404,11 @@ func (a *app) state(withShow bool) map[string]any {
 	m := map[string]any{"version": version, "speakers": out, "phase": a.phase, "what": a.what, "message": a.message,
 		"startMs": a.startMS, "from": a.from, "nowMs": time.Now().UnixMilli(), "clock": clockOK, "clockError": clockErr,
 		"netMs": netMS, "wifi": wifi, "scanning": a.disc.isScanning(), "shows": a.showNames(), "showsDir": a.root, "latencyMs": a.latencyMS, "mac": runtime.GOOS == "darwin"}
+	if a.models != nil {
+		if st := a.models.state(); st != nil {
+			m["models"] = st
+		}
+	}
 	if a.show != nil {
 		m["show"] = a.show.Name
 		m["glow"] = a.show.Glow
@@ -365,7 +419,8 @@ func (a *app) state(withShow bool) map[string]any {
 			m["live"] = map[string]any{"status": st, "missed": missed, "delay": a.show.Delay}
 		}
 		m["seconds"] = float64(a.show.frames) / rate
-		m["cast"] = a.show.Cast
+		// A copy: the answer is written after the lock is gone, while the cast may change.
+		m["cast"], m["follow"], m["mine"] = copyCast(a.show.Cast), a.show.Follow, a.show.Mine != nil
 		var ts []Track
 		for _, t := range a.show.Tracks {
 			c := *t
@@ -396,6 +451,40 @@ func reply(w http.ResponseWriter, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
+// writeLog puts together the connection log.
+func (a *app) writeLog(w *bytes.Buffer) {
+	fmt.Fprintf(w, "== Chordus %s ==\n%s\n", version, a.history.String())
+	if ms, wifi := a.net.get(); ms > 0 {
+		fmt.Fprintf(w, "Speakers answer in %d ms (median). This Mac is on Wi-Fi: %v\n\n", ms, wifi)
+	}
+	if t := a.diary.text(); t != "" {
+		fmt.Fprintf(w, "== network ==\n%s\n\n", t)
+	}
+	a.live.mu.Lock()
+	if len(a.live.log) > 0 {
+		b, _ := json.Marshal(a.live.st)
+		fmt.Fprintf(w, "== live ==\n%s\n%s\nblocks left out: %d\n\n", strings.Join(a.live.log, "\n"), b, a.live.missed)
+	}
+	a.live.mu.Unlock()
+	a.clock.mu.Lock()
+	fmt.Fprintf(w, "== clock ==\n%s\n", strings.Join(a.clock.log, "\n"))
+	a.clock.mu.Unlock()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.castLog) > 0 {
+		fmt.Fprintf(w, "\n== minis, cast by what plays ==\n%s\n", strings.Join(a.castLog, "\n"))
+	}
+	for _, s := range a.sessions {
+		s.mu.Lock()
+		fmt.Fprintf(w, "\n== %s (%s, %s, mode %s) ==\n%s\n", s.sp.Name, s.sp.KindName, s.sp.IP, s.mode, strings.Join(s.log, "\n"))
+		s.mu.Unlock()
+	}
+	for _, l := range a.lastLog {
+		h, body, _ := strings.Cut(l, "\n")
+		fmt.Fprintf(w, "\n== %s ==\n%s\n", h, body)
+	}
+}
+
 func (a *app) routes(port int) http.Handler {
 	mux := http.NewServeMux()
 	page, _ := uiFS.ReadFile("ui/index.html")
@@ -415,33 +504,11 @@ func (a *app) routes(port int) http.Handler {
 	})
 	mux.HandleFunc("GET /api/log", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		fmt.Fprintf(w, "== Chordus %s ==\n%s\n", version, a.history.String())
-		if ms, wifi := a.net.get(); ms > 0 {
-			fmt.Fprintf(w, "Speakers answer in %d ms (median). This Mac is on Wi-Fi: %v\n\n", ms, wifi)
-		}
-		if t := a.diary.text(); t != "" {
-			fmt.Fprintf(w, "== network ==\n%s\n\n", t)
-		}
-		a.live.mu.Lock()
-		if len(a.live.log) > 0 {
-			b, _ := json.Marshal(a.live.st)
-			fmt.Fprintf(w, "== live ==\n%s\n%s\nblocks left out: %d\n\n", strings.Join(a.live.log, "\n"), b, a.live.missed)
-		}
-		a.live.mu.Unlock()
-		a.clock.mu.Lock()
-		fmt.Fprintf(w, "== clock ==\n%s\n", strings.Join(a.clock.log, "\n"))
-		a.clock.mu.Unlock()
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		for _, s := range a.sessions {
-			s.mu.Lock()
-			fmt.Fprintf(w, "\n== %s (%s, %s, mode %s) ==\n%s\n", s.sp.Name, s.sp.KindName, s.sp.IP, s.mode, strings.Join(s.log, "\n"))
-			s.mu.Unlock()
-		}
-		for _, l := range a.lastLog {
-			h, body, _ := strings.Cut(l, "\n")
-			fmt.Fprintf(w, "\n== %s ==\n%s\n", h, body)
-		}
+		// Written only once it is complete and every lock is gone: a page that reads
+		// slowly would otherwise hold up the sound of all speakers.
+		var b bytes.Buffer
+		a.writeLog(&b)
+		w.Write(b.Bytes())
 	})
 	mux.HandleFunc("GET /api/preview.wav", a.preview)
 	post := func(path string, f func(r *http.Request, in map[string]any) error) {
@@ -470,6 +537,27 @@ func (a *app) routes(port int) http.Handler {
 	post("/api/release", func(*http.Request, map[string]any) error { go a.Release(); return nil })
 	post("/api/sync", func(_ *http.Request, in map[string]any) error { go a.SyncCheck(in["lights"] == true); return nil })
 	post("/api/identify", func(_ *http.Request, in map[string]any) error { go a.Identify(str(in, "id")); return nil })
+	post("/api/tone", func(_ *http.Request, in map[string]any) error { return a.Tone(str(in, "id")) })
+	post("/api/place", func(_ *http.Request, in map[string]any) error {
+		id := str(in, "id")
+		if id == "" {
+			return errors.New("no such speaker")
+		}
+		sp, _ := a.disc.get(id)
+		sp.ID = id
+		x, okX := num(in, "x")
+		y, okY := num(in, "y")
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		pr := a.pref(sp)
+		pr.X, pr.Y = nil, nil // without a place it leaves the room
+		if okX && okY {
+			x, y = max(0, min(1, x)), max(0, min(1, y))
+			pr.X, pr.Y = &x, &y
+		}
+		a.savePrefsLocked()
+		return nil
+	})
 	post("/api/glow", func(_ *http.Request, in map[string]any) error {
 		g := str(in, "glow")
 		if !slices.Contains([]string{glowVoices, glowStrong, glowPlain, glowEye, glowOff}, g) {
@@ -526,6 +614,7 @@ func (a *app) routes(port int) http.Handler {
 		time.AfterFunc(300*time.Millisecond, func() { a.quitOnce.Do(func() { close(a.quit) }) })
 		return nil
 	})
+	post("/api/models", func(*http.Request, map[string]any) error { return a.models.start() })
 	post("/api/clock-admin", func(*http.Request, map[string]any) error { return a.clock.startAsAdmin(a.engine, a.tmp) })
 	post("/api/open", func(_ *http.Request, in map[string]any) error {
 		a.Release()
@@ -568,8 +657,15 @@ func (a *app) routes(port int) http.Handler {
 		if v, ok := num(in, "volume"); ok {
 			c.Volume = int(max(0, min(100, v)))
 		}
+		was := *c
 		if m, ok := in["mute"].(bool); ok {
 			c.Mute = m
+		}
+		if hz, ok := num(in, "lfe"); ok {
+			c.LFE = 0
+			if hz > 0 {
+				c.LFE = int(max(lfeMin, min(lfeMax, hz)))
+			}
 		}
 		if ts, ok := in["tracks"].([]any); ok {
 			c.Tracks = []string{}
@@ -579,11 +675,21 @@ func (a *app) routes(port int) http.Handler {
 				}
 			}
 		}
+		// While Chordus casts by ear, what is set by hand stays.
+		if a.show.Follow && (!slices.Equal(was.Tracks, c.Tracks) || (was.LFE > 0) != (c.LFE > 0)) {
+			c.Pin = true
+		}
+		if pin, ok := in["pin"].(bool); ok {
+			c.Pin = pin
+		}
 		if on, ok := in["on"].(bool); ok && !on {
 			delete(a.show.Cast, id)
 		}
+		if a.show.Cast[id] == nil || was.Mute != c.Mute || was.LFE != c.LFE || !slices.Equal(was.Tracks, c.Tracks) {
+			a.recast(id)
+		}
 		if s := a.sessions[id]; s != nil {
-			go s.setVolume(a.volumeOf(id))
+			go a.sendVolume(s)
 		}
 		return a.saved()
 	})
@@ -597,7 +703,7 @@ func (a *app) routes(port int) http.Handler {
 		for id, c := range a.show.Cast {
 			c.Volume = int(max(0, min(100, float64(c.Volume)+d)))
 			if s := a.sessions[id]; s != nil {
-				go s.setVolume(a.volumeOf(id))
+				go a.sendVolume(s)
 			}
 		}
 		return a.saved()
@@ -618,12 +724,38 @@ func (a *app) routes(port int) http.Handler {
 		if m, ok := in["mute"].(bool); ok {
 			t.Mute = m
 		}
+		a.show.rev++
 		if n := strings.TrimSpace(str(in, "name")); n != "" {
 			t.Name = n
 		}
 		if r := str(in, "role"); r == "voice" || r == "bass" || r == "effect" {
 			t.Role = r
 		}
+		return a.saved()
+	})
+	post("/api/castnow", func(*http.Request, map[string]any) error {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.show == nil || !a.show.Live {
+			return errors.New("open Live first")
+		}
+		if err := a.castNow(); err != nil {
+			return err
+		}
+		return a.saved()
+	})
+	post("/api/follow", func(_ *http.Request, in map[string]any) error {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if err := a.follow(in["on"] == true); err != nil {
+			return err
+		}
+		return a.saved()
+	})
+	post("/api/owncast", func(_ *http.Request, in map[string]any) error {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.ownCast(in["back"] == true)
 		return a.saved()
 	})
 	post("/api/autocast", func(_ *http.Request, in map[string]any) error {
@@ -644,7 +776,10 @@ func (a *app) routes(port int) http.Handler {
 		if a.show == nil {
 			return errors.New("open a show first")
 		}
+		a.show.keepMine()
 		a.show.autoCast(on)
+		a.show.sameAsMine()
+		a.recast()
 		return a.saved()
 	})
 	mux.HandleFunc("POST /api/import", func(w http.ResponseWriter, r *http.Request) {
@@ -718,7 +853,7 @@ func (a *app) preview(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "audio/wav")
 	w.Header().Set("Cache-Control", "no-store")
-	http.ServeContent(w, r, "", time.Time{}, &mixReader{sh: sh, ids: ids, head: wavHeader(sh.frames, 1), room: sh.headroom(ids, nil)})
+	http.ServeContent(w, r, "", time.Time{}, &mixReader{sh: sh, ids: ids, head: wavHeader(sh.frames, 1), room: sh.headroom(ids, nil, 0)})
 }
 
 type mixReader struct {

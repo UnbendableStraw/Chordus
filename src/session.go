@@ -74,9 +74,9 @@ type session struct {
 	used     bool // something was fed since the last flush
 	log      []string
 
-	lateUS int64 // how far it is behind the wall clock by its own clock, while it plays
-	lateAt time.Time
+	late drift // how far it is behind the wall clock by its own clock, while it plays
 
+	volMu    sync.Mutex // one volume at a time, in order
 	feedMu   sync.Mutex
 	feedStop chan struct{}
 	feedDone chan struct{}
@@ -326,8 +326,10 @@ var kv = regexp.MustCompile(`([a-z_]+)=("[^"]*"|\S+)`)
 
 func (s *session) line(l string) {
 	s.update(func() {
-		// Progress lines come many times a second; one in twenty seconds tells the story.
-		if steady := strings.Contains(l, "[STATUS] loaded ") || strings.Contains(l, "[STATUS] playing "); !steady || time.Since(s.steadyAt) > 20*time.Second {
+		// Progress lines come many times a second, and in Live the input pauses between two
+		// pieces of music. One in twenty seconds tells the story, and leaves room for the rest.
+		if steady := strings.Contains(l, "[STATUS] loaded ") || strings.Contains(l, "[STATUS] playing ") ||
+			strings.Contains(l, "PCM input "); !steady || time.Since(s.steadyAt) > 20*time.Second {
 			s.log = append(s.log, time.Now().Format("15:04:05.000 ")+l)
 			if steady {
 				s.steadyAt = time.Now()
@@ -381,7 +383,7 @@ func (s *session) line(l string) {
 				s.dry = time.Now()
 			}
 			if v["late_us"] != "" {
-				s.lateUS, s.lateAt = num("late_us"), time.Now()
+				s.late.add(time.Now(), float64(num("late_us")))
 			}
 		case "audio":
 			s.audio = true
@@ -462,7 +464,7 @@ func (s *session) clogged() bool {
 func (s *session) lateness() (float64, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return float64(s.lateUS), time.Since(s.lateAt) < 6*time.Second
+	return s.late.now(time.Now())
 }
 
 // feed starts writing audio. The source gets a channel that closes when the feed has
@@ -475,7 +477,7 @@ func (s *session) feed(src func(stop <-chan struct{}) func(n int64, b []byte) bo
 	stop, done := make(chan struct{}), make(chan struct{})
 	s.feedStop, s.feedDone = stop, done
 	s.update(func() {
-		s.used, s.loaded, s.ahead, s.held, s.lateAt, s.dry, s.queued = true, 0, 0, false, time.Time{}, time.Time{}, 0
+		s.used, s.loaded, s.ahead, s.held, s.late, s.dry, s.queued = true, 0, 0, false, drift{}, time.Time{}, 0
 	})
 	s.in.SetWriteDeadline(time.Time{})
 	fill := src(stop)

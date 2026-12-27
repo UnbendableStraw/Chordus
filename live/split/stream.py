@@ -1,4 +1,4 @@
-"""Turn endless sound into endless stems, a window at a time.
+"""Turn endless sound into endless pieces, a window at a time.
 
 Nothing here knows the clock, the Mac or the model, so it can be tested anywhere.
 """
@@ -37,52 +37,58 @@ class Mix:
 
 
 class Splitter:
-    """Cuts windows, runs the model, and joins the pieces with a short crossfade.
+    """Cuts windows, has them taken apart, and joins the results with a short crossfade.
 
-    split(window [2, n], a, b) returns the stems [stems, 2, b - a] of that part.
+    split(window [2, n], a, b) returns the pieces of that part, [pieces, b - a]. The window
+    and how far to look ahead may change from step to step.
     """
 
-    def __init__(self, split, stems, window=8.0, look=0.5, fade=0.1):
-        self.split, self.stems = split, stems
-        self.window = frames(window)
+    def __init__(self, split, pieces, window=12.0, look=1.5, fade=0.1):
+        self.split, self.pieces = split, pieces
         self.fade = frames(fade)
-        self.look = max(frames(look), self.fade)
-        self.mix = Mix(window + 12)
-        self.done = 0           # stems are out up to this sample
+        self.mix = Mix(window + 14)
+        self.set(window, look)
+        self.done = 0           # pieces are out up to this sample
         self.tail = None        # what the last window said about the next few samples
         self.skipped = 0
         self.worked = False     # whether the last step needed the model
         w = np.sin(np.linspace(0, np.pi / 2, self.fade, endpoint=False, dtype=np.float32)) ** 2
         self.rise = w
 
+    def set(self, window, look):
+        self.window, self.look = frames(window), max(frames(look), self.fade)
+
     def ready(self, hop):
         return self.mix.end - self.done >= hop + self.look
 
-    def set_look(self, seconds):
-        self.look = max(frames(seconds), self.fade)
+    def step(self, lock=contextlib.nullcontext(), oldest=None):
+        """One window. Returns (number of the first sample, pieces [pieces, n]), or None in
+        place of the pieces if split gave up.
 
-    def step(self, lock=contextlib.nullcontext()):
-        """One window. Returns (first sample number, mono stems [stems, n], mono mix [n]).
-        The lock is held only while the sound is copied."""
+        What is older than `oldest` seconds would come too late to be played and is left
+        out. The lock is held only while the sound is copied."""
+        most = self.window - self.look - frames(2.0)     # some past for the first sample too
         with lock:
-            end = self.mix.end // HOP * HOP
+            now = self.mix.end // HOP * HOP
+            first = now - min(frames(oldest) if oldest else self.mix.size, self.mix.size - self.window)
+            if self.done < first:                        # far behind: leave a hole, catch up
+                self.skipped += first - self.done
+                self.done, self.tail = first, None
+            end = min(now, self.done + most + self.look)
             x = self.mix.get(end - self.window, end)
         upto, start = end - self.look, end - self.window
-        most = self.window - self.look - frames(1.5)     # some past for the first sample too
-        if upto - self.done > most:                      # far behind: leave a hole, catch up
-            self.skipped += upto - most - self.done
-            self.done, self.tail = upto - most, None
         a = self.done
         n = upto - a
-        dry = x[:, a - start:a - start + n].mean(axis=0)
         self.worked = np.abs(x).max() > 1e-5
         if self.worked:
-            y = np.asarray(self.split(x, a - start, a - start + n + self.fade)).mean(axis=1)
+            y = self.split(x, a - start, a - start + n + self.fade)
+            if y is None:           # given up; the same stretch comes again
+                return a, None
         else:
-            y = np.zeros((len(self.stems), n + self.fade), np.float32)
+            y = np.zeros((len(self.pieces), n + self.fade), np.float32)
         if self.tail is not None:
             k = min(self.fade, n)
             y[:, :k] = y[:, :k] * self.rise[:k] + self.tail[:, :k] * (1 - self.rise[:k])
         self.tail = y[:, n:].copy()
         self.done = upto
-        return a, y[:, :n], dry
+        return a, y[:, :n]

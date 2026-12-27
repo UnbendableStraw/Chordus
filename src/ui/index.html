@@ -46,6 +46,20 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 400px}
 .pod.mini b{width:36px;height:36px}.pod.homepod b{width:62px;height:62px}.pod.phantom b{width:86px;height:70px;border-radius:46%}.pod.other b,.pod.mac b,.pod.appletv b{width:54px;height:54px;border-radius:30%}
 .pod.bad b{border-color:var(--warn);border-style:dashed}
 .pod.off b{opacity:.55}
+.pod .pn{display:none}
+.vsw{align-self:flex-end;display:flex;gap:2px;margin:-10px 0 0}
+.vsw button[aria-pressed=true]{color:var(--ink);background:var(--raise)}
+.room{position:relative;width:100%;max-width:940px;height:clamp(320px,46vh,480px);border:1px solid var(--line);border-radius:var(--r);background:radial-gradient(#ffffff14 1px,transparent 1.5px) 0 0/28px 28px}
+.room.drop,.tray.drop{border-color:var(--ink)}
+.room .hint{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}
+.room .pod{position:absolute;transform:translate(-50%,-50%)}
+.room .pod:hover,.room .pod:focus-visible,.room .pod.tone{z-index:2}
+.room .pod .pn,.tray .pod .pn{display:block;position:absolute;top:100%;left:50%;transform:translateX(-50%);margin-top:3px;font-size:11px;line-height:14px;color:var(--dim);max-width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}
+.tray{width:100%;max-width:940px;border:1px dashed var(--line);border-radius:var(--r);padding:8px 14px 10px;color:var(--dim);font-size:12.5px;text-align:center}
+.tray>div{display:flex;flex-wrap:wrap;justify-content:center;align-items:end;gap:26px 34px;padding:10px 0 20px}
+.tray.none{display:none}.carry .tray.none{display:block}
+.pod.tone b{outline:2px solid var(--ink);outline-offset:3px;animation:tone .46s ease-in-out infinite alternate}
+@keyframes tone{to{outline-offset:7px}}
 .empty{color:var(--dim);max-width:52ch;text-align:center;padding:14px}
 #lanes{position:relative;padding-bottom:40px}
 .ruler{height:22px;position:sticky;top:0;background:var(--bg);z-index:3;border-bottom:1px solid var(--line);display:grid;grid-template-columns:310px 1fr}
@@ -56,13 +70,15 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 400px}
 .tinfo{padding:8px 10px 8px 14px;border-left:4px solid var(--c);min-width:0}
 .tinfo .top{display:flex;align-items:center;gap:4px}
 .tinfo .nm{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.tinfo .db{font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap}
+.tinfo .db:empty{display:none}
 .tinfo .ds{color:var(--dim);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px;align-items:center}
 .chip{background:var(--raise);border-radius:99px;font-size:12px;padding:1px 4px 1px 9px;display:inline-flex;align-items:center;gap:2px;max-width:170px}
 .chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chip button{background:none;border:0;min-height:0;padding:0 5px;color:var(--dim);line-height:18px}
 .chip button:hover{color:var(--ink)}
-.chips select{font-size:12px;min-height:22px;padding:0 4px;border-radius:99px;max-width:120px;color:var(--dim)}
+.chips select{font-size:12px;min-height:22px;padding:0 4px;border-radius:99px;max-width:88px;color:var(--dim)}
 .wbox{position:relative;min-width:0}
 .wave{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:crosshair}
 #head,#mark{position:absolute;top:0;bottom:0;width:0;pointer-events:none;z-index:4}
@@ -74,16 +90,32 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 400px}
 h2{font-size:14px;margin:0;font-weight:650}
 .sp{margin:0 12px 8px;background:var(--bg);border:1px solid var(--line);border-radius:var(--r);padding:9px 11px}
 .sp.flash{border-color:var(--eye)}
+.sp{margin-bottom:4px;padding:3px 11px 3px 4px}
+.sp .row{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--dim)}
+.sp .row input{width:84px;flex:none}
+.sp .row output{width:22px;text-align:right;font-variant-numeric:tabular-nums}
+.sp .tg{flex:1;min-width:0;display:flex;align-items:center;gap:8px;background:none;border-color:transparent;padding:2px 4px;min-height:28px;text-align:left;font-size:14px}
+.sp .tg:hover{background:var(--raise)}
+.sp .tg::before{content:"";width:5px;height:5px;margin:0 2px 0 3px;border:solid var(--dim);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);flex:none}
+.sp.open .tg::before{transform:rotate(45deg)}
+.sp .tg .nm{flex:0 1 auto;max-width:125px;color:var(--ink)}
+.sp.open .tg .st{visibility:hidden}
+.sp .tg .st{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sp .pd{font-size:11px;color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:0 4px;flex:none}
+.sp .more,.sp>.er,.sp>.kd{margin-left:12px}
+.sp .more{padding:2px 0 6px}
+.sp:not(.open) .more,.sp .buf:empty{display:none}
+.sp .more .kd{flex:1}
 .sp .top{display:flex;align-items:center;gap:8px}
 .dot{width:9px;height:9px;border-radius:50%;background:#565b61;flex:none}
 .dot.ready{background:var(--good)}.dot.connecting{background:var(--warn)}.dot.error{background:var(--eye)}
 .sp .nm{font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sp .kd{color:var(--dim);font-size:12.5px}
 .sp .er{color:var(--warn);font-size:12.5px;margin-top:4px}
-.sp .ctl{display:grid;grid-template-columns:52px 1fr 34px;gap:4px 8px;align-items:center;font-size:12.5px;color:var(--dim);margin-top:6px}
-.sp .ctl output{text-align:right;font-variant-numeric:tabular-nums}
 .sp .trim{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--dim);margin-top:4px}
-.sp .trim input{width:66px;background:var(--raise);border:1px solid var(--line);border-radius:6px;padding:2px 6px;text-align:right}
+.sp .fine{display:flex;align-items:center;flex-wrap:wrap;gap:0 12px}
+.sp .trim select{font-size:12.5px;min-height:24px;padding:0 4px;width:110px}
+.sp .trim input{width:48px;background:var(--raise);border:1px solid var(--line);border-radius:6px;padding:2px 6px;text-align:right}
 .idle{display:flex;align-items:center;gap:8px;padding:5px 16px}
 .idle .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .idle .kd{color:var(--dim);font-size:12.5px}
@@ -104,8 +136,19 @@ dialog input[type=text]{width:100%;background:var(--bg);border:1px solid var(--l
 .live #nowline{display:block}
 #delayw{display:none;align-items:center;gap:7px;color:var(--dim)}
 .live #delayw{display:flex}
-@media (max-width:980px){main{grid-template-columns:1fr;overflow:auto}.left,.right{overflow:visible}.right{border-left:0;border-top:1px solid var(--line)}.lane,.ruler{grid-template-columns:210px 1fr}}
-@media (prefers-reduced-motion:reduce){.pod::before{display:none}}
+#ear{display:none}
+.live #ear{display:flex}
+.sw{display:inline-flex;align-items:center;gap:9px;cursor:pointer;font-weight:600}
+.sw input{appearance:none;-webkit-appearance:none;width:36px;height:21px;margin:0;border-radius:99px;background:var(--raise);border:1px solid var(--line);position:relative;cursor:pointer;flex:none;transition:background .15s}
+.sw input::after{content:"";position:absolute;top:2px;left:2px;width:15px;height:15px;border-radius:50%;background:var(--dim);transition:transform .15s,background .15s}
+.sw input:checked{background:var(--good);border-color:var(--good)}
+.sw input:checked::after{transform:translateX(15px);background:#0c1410}
+.sw input:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+#mine{padding-top:0;font-size:12.5px;color:var(--dim);position:static}
+#mine[hidden]{display:none}
+.pin{margin-left:auto}
+@media (max-width:980px){header{flex-wrap:wrap}main{grid-template-columns:minmax(0,1fr);grid-template-rows:max-content max-content;overflow:auto}.tinfo .top{flex-wrap:wrap}.tinfo .nm{flex:1 0 100%}.left,.right{overflow:visible}.right{border-left:0;border-top:1px solid var(--line)}.lane,.ruler{grid-template-columns:210px 1fr}}
+@media (prefers-reduced-motion:reduce){.pod::before{display:none}.pod.tone b{animation:none}}
 </style>
 </head>
 <body>
@@ -136,7 +179,9 @@ dialog input[type=text]{width:100%;background:var(--bg);border:1px solid var(--l
     <div id="lanes"></div>
   </section>
   <aside class="right" aria-label="Speakers">
-    <div class="sh"><h2>On stage</h2><span id="cnt" style="color:var(--dim)"></span><span class="grow"></span><button id="auto">Auto-cast</button></div>
+    <div class="sh"><h2>On stage</h2><span id="cnt" style="color:var(--dim)"></span><button class="ic" id="lostb" style="color:var(--warn)" title="Show the next one" hidden></button><span class="grow"></span><button class="quiet" id="opena">Open all</button><button id="auto">Auto-cast</button></div>
+    <div class="sh" id="ear" style="padding-top:0;position:static"><label class="sw" title="Chordus keeps casting while you listen. Minis move to the middle and treble stems that are playing. Full-size HomePods play full range: bass, kick, toms, the voices and Everything else, and the loudest stem while nobody sings. A Phantom gets the low end through the LFE filter."><input type="checkbox" role="switch" id="follow">Follow the music</label><span class="grow"></span><button id="castnow" title="Gives every mini a stem that is playing right now, once. The other speakers stay as they are.">Cast what's playing</button></div>
+    <div class="sh" id="mine" hidden><span id="minet"></span><span class="grow"></span><button class="ic" id="mback">Back to my cast</button><button class="ic" id="mkeep">Keep this one</button></div>
     <div class="sh" id="glowrow" style="padding-top:0;position:static"><label for="glow" style="color:var(--dim)">Glow</label><select id="glow" style="flex:1;min-width:0" aria-label="Sound Glow colours" title="What HomePods glow in, and how much a mini's light follows its part. Plain adds nothing for the light. Turn on Sound Glow for each HomePod in the Home app first (HomePod software 27.2 or newer)."><option value="">By voice</option><option value="strong">By voice, strong</option><option value="plain">By voice, plain</option><option value="eye">Turret red</option><option value="off">Off</option></select><button id="lights" title="Every HomePod mini lights up every two seconds, without a sound">Light check</button></div>
     <div id="notes"></div>
     <div id="cast"></div>
@@ -162,9 +207,9 @@ const $=id=>document.getElementById(id), el=(t,c,x)=>{const e=document.createEle
 let S=null, L={}, showDir=null, cursor=0, listen=null, sig="", busy=false;
 const aud=$("aud");
 async function post(p,b){const r=await fetch("/api/"+p,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b||{})});const j=await r.json().catch(()=>({}));if(!r.ok){flash(j.error||"That did not work.");throw new Error(j.error)}poll();return j}
-let flashT=0,flashM="";function flash(m){flashM=m;flashT=Date.now()+6000;status()}
+let flashT=0,flashM="",flashB=true;function flash(m,good){flashM=m;flashB=!good;flashT=Date.now()+6000;status()}
 const mm=t=>{t=Math.max(0,t);return Math.floor(t/60)+":"+String(Math.floor(t%60)).padStart(2,"0")};
-const LIVE="*live*",isLive=()=>S&&S.showDir===LIVE;
+const DELAYS=[3,4,5,6,8,10,12,15,20],LIVE="*live*",isLive=()=>S&&S.showDir===LIVE;
 // Live levels by tenth of a second on the live timeline, a little ahead of what is heard.
 let M={},Mt=-1;
 function meters(m){if(!m||!m.rows)return;for(const id in m.rows){const o=M[id]||(M[id]=new Map()),r=m.rows[id];r.forEach((v,i)=>o.set(m.first+i,v));for(const k of o.keys()){if(k<m.first-400)o.delete(k);else break}Mt=Math.max(Mt,m.first+r.length)}}
@@ -209,62 +254,110 @@ function status(){
   const lost=S.speakers.filter(s=>castOf(s.id)&&castOf(s.id).tracks.length&&s.state==="error");
   if(lost.length&&S.phase!=="connecting"){t=(t?t+" ":"")+(lost.length===1?lost[0].name+" is not playing.":lost.length+" speakers are not playing.");bad=true}
   if(S.phase==="idle"&&S.message)bad=true;
-  if(Date.now()<flashT){t=flashM;bad=true}
+  if(Date.now()<flashT){t=flashM;bad=flashB}
   m.textContent=t;m.className=bad?"bad":""}
 
 function render(){
   const pb=$("play");
   document.body.classList.toggle("live",isLive());
-  if(isLive()){const d=$("delay");if(!d.length)for(const v of [3,4,5,6,8,10,12,15])d.append(new Option(v+" s",v));if(document.activeElement!==d)d.value=S.live.delay}
+  if(isLive()){const d=$("delay");if(!d.length)for(const v of DELAYS)d.append(new Option(v+" s",v));if(document.activeElement!==d)d.value=S.live.delay}
   pb.textContent=active()?"Stop":isLive()?"Go live":cursor>0.05?"Play from "+mm(cursor):"Play on speakers";pb.classList.toggle("on",active());
   $("here").textContent=listen==="*"?"Stop listening":"Listen on this Mac";$("here").disabled=active();
   $("ready").disabled=active();$("sync").disabled=$("lights").disabled=active();$("rel").disabled=!S.speakers.some(s=>s.state==="ready");
+  for(const id of ["ready","sync","lights"]){const b=$(id);b.dataset.t=b.dataset.t||b.title;b.title=active()?"Press Stop first. "+b.dataset.t:b.dataset.t}
   status();testView();for(const e of document.querySelectorAll("[data-buf]")){const s=sp(e.dataset.buf);if(s){const t=bufText(s);if(e.textContent!==t)e.textContent=t}}
   const gl=$("glow");if(document.activeElement!==gl)gl.value=S.glow||"";gl.disabled=!S.tracks;
-  const key=JSON.stringify([liveNote(),S.shows,S.showDir,S.tracks&&S.tracks.map(t=>[t.id,t.name,t.gainDb,t.mute]),S.cast,S.clockError,S.speakers.map(s=>[s.id,s.name,s.kindName,s.state,s.error,s.online,s.trimMs,s.gaps,s.timing,s.tuning,s.chosen,s.mode]),S.wifi,Math.round((S.netMs||0)/40)]);
+  const fo=isLive()&&S.follow;$("follow").checked=fo;$("castnow").disabled=!(S.phase==="playing"&&S.what==="live");
+  $("auto").disabled=fo;$("auto").title=fo?"Chordus casts by itself now":isLive()?"Deals out all stems, whatever plays":"Deals out all tracks";
+  $("mine").hidden=!S.mine;$("minet").textContent=fo?"Chordus casts by what is playing.":"Chordus dealt this cast.";$("mkeep").hidden=fo;
+  const key=JSON.stringify([liveNote(),S.follow,S.mine,S.shows,S.showDir,S.tracks&&S.tracks.map(t=>[t.id,t.name,t.gainDb,t.mute]),S.cast,S.clockError,isLive()&&S.models&&[S.models.busy,S.models.error,Math.floor(100*S.models.done/S.models.total)],S.speakers.map(s=>[s.id,s.name,s.kindName,s.state,s.error,s.online,s.trimMs,s.gaps,s.timing,s.tuning,s.chosen,s.mode,s.x,s.y]),S.wifi,Math.round((S.netMs||0)/40)]);
+  for(const id in pods)pods[id].classList.toggle("tone",id===toned&&S.what==="tone"&&active());
+  if(carry)return; // a speaker on its way must not be drawn anew
   // Leave a control alone while it is being used.
   const a=document.activeElement;
-  if(key===sig||(a&&(a.type==="range"||a.type==="number"||a.tagName==="SELECT")&&a.closest(".left,.right")&&dragging))return;
+  if(key===sig||(a&&(a.type==="range"||a.type==="number"||a.tagName==="SELECT")&&a.closest(".left,.right")&&(dragging||inUse())))return;
   sig=key;
   const sh=$("shows");sh.replaceChildren(...[LIVE].concat(S.shows||[]).map(n=>{const o=el("option","",n===LIVE?"Live: whatever this Mac plays":n);o.value=n;o.selected=n===S.showDir;return o}));if(!S.showDir)sh.selectedIndex=-1;
-  stage();lanes();speakers()}
+  const back=focusKept();stage();lanes();speakers();back()}
+// Drawing again replaces every control. Without this the focus falls back to the page, where Space stops the music.
+function focusKept(){const a=document.activeElement;if(a&&a.classList.contains("pod"))return()=>a.focus({preventScroll:true});
+  const b=a&&a.closest(".lane,.sp");if(!b)return()=>{};
+  const q=(b.classList.contains("sp")?".sp":".lane")+'[data-id="'+CSS.escape(b.dataset.id)+'"]',n=e=>e.getAttribute("aria-label")||e.textContent,k=n(a);
+  return()=>{const c=document.querySelector(q);if(!c)return;const e=[...c.querySelectorAll("button,input,select")].find(e=>n(e)===k)||c.querySelector(".chips select");if(e)e.focus({preventScroll:true})}}
+// A menu that is open, or a number being typed, must not be swapped for a new one.
+let picking=0,typed=0;const inUse=()=>Date.now()-picking<15000||Date.now()-typed<3000;
+addEventListener("pointerdown",e=>picking=e.target.tagName==="SELECT"?Date.now():0,true);addEventListener("change",()=>picking=0,true);addEventListener("focusout",()=>picking=0,true);addEventListener("input",e=>{if(e.target.type==="number")typed=Date.now()},true);
 let dragging=false;addEventListener("pointerdown",()=>dragging=true,true);addEventListener("pointerup",()=>setTimeout(()=>dragging=false,150),true);
 
 const big=k=>k!=="mini";
+const opened=new Set(); // speakers whose card is open
+function setOpen(id,on){opened[on?"add":"delete"](id);const e=document.querySelector('.sp[data-id="'+CSS.escape(id)+'"]');if(e){e.classList.toggle("open",on);e.querySelector(".tg").setAttribute("aria-expanded",on)}openAll()}
+const closedOnes=()=>S.speakers.filter(s=>castOf(s.id)&&!opened.has(s.id));
+function openAll(){$("opena").textContent=closedOnes().length?"Open all":"Close all";$("opena").hidden=!S.speakers.some(s=>castOf(s.id))}
+$("opena").onclick=()=>{const c=closedOnes();if(c.length)c.forEach(s=>setOpen(s.id,true));else[...opened].forEach(id=>setOpen(id,false))};
+function showCard(id){setOpen(id,true);const e=document.querySelector('.sp[data-id="'+CSS.escape(id)+'"]');if(e){e.scrollIntoView({block:"center",behavior:"smooth"});e.classList.add("flash");setTimeout(()=>e.classList.remove("flash"),1200)}}
+let lostAt=-1;$("lostb").onclick=()=>{const b=S.speakers.filter(s=>castOf(s.id)&&s.state==="error");if(b.length)showCard(b[lostAt=(lostAt+1)%b.length].id)};
+let pods={}; // kept from one drawing to the next, so that their light does not blink
 function podFor(s){
-  const p=el("button","pod "+(s.kind||"other")+(s.state==="error"?" bad":"")+(s.online||s.state==="ready"?"":" off"));p.append(el("b"));p.dataset.id=s.id;p.draggable=true;
-  const c=castOf(s.id);p.title=s.name+(c&&c.tracks.length?": "+c.tracks.map(tn).join(", "):": nothing yet");p.setAttribute("aria-label",p.title);
-  p.onclick=()=>{const e=document.querySelector('.sp[data-id="'+CSS.escape(s.id)+'"]');if(e){e.scrollIntoView({block:"center",behavior:"smooth"});e.classList.add("flash");setTimeout(()=>e.classList.remove("flash"),1200)}};
-  p.ondragstart=e=>e.dataTransfer.setData("text/plain",s.id);return p}
+  const p=pods[s.id]||el("button"),news=!pods[s.id];pods[s.id]=p;p.className="pod "+(s.kind||"other")+(s.state==="error"?" bad":"")+(s.online||s.state==="ready"?"":" off");if(news)p.append(el("b"),el("span","pn"));p.lastChild.textContent=s.name;p.style.left=p.style.top="";p.dataset.id=s.id;p.draggable=true;
+  const c=castOf(s.id);p.title=s.name+(c&&c.tracks.length?": "+c.tracks.map(tn).join(", "):": nothing yet");p.setAttribute("aria-label",p.title);if(inRoom)p.title+="\n"+(active()?"Press Stop to hear its test tone.":"Click for a test tone.")+" Drag it to where it stands.";
+  p.onclick=()=>inRoom?tone(s.id):showCard(s.id);p.onkeydown=e=>nudge(e,s.id);
+  p.ondragstart=e=>{e.dataTransfer.setData("text/plain",s.id);const q=p.getBoundingClientRect();carry={id:s.id,dx:e.clientX-q.left-q.width/2,dy:e.clientY-q.top-q.height/2};setTimeout(()=>carry&&document.body.classList.add("carry"))};
+  p.ondragend=()=>{carry=null;document.body.classList.remove("carry");render()};return p}
+// The room: every speaker where it stands. x and y run from 0 to 1, left to right and top to bottom.
+let inRoom=localStorage.getItem("chordus.view")!=="rows",carry=null,toned=null,moved={};
+const EDGE={x:52,y:44},clamp=v=>Math.max(0,Math.min(1,v));
+function placeOf(s){const m=moved[s.id];if(m&&Date.now()<m.until)return m.at;return s.x==null||s.y==null?null:{x:s.x,y:s.y}}
+function place(id,at,wait){clearTimeout((moved[id]||{}).timer);const m=moved[id]={at,until:Date.now()+3000};
+  m.timer=setTimeout(()=>post("place",at?{id,x:at.x,y:at.y}:{id}).catch(()=>{delete moved[id];sig=""}),wait||0);sig="";const b=focusKept();stage();b()}
+function tone(id){
+  if(active()&&S.what!=="tone"){flash("Something is playing, so "+sp(id).name+" keeps its part. Press Stop to hear its test tone.",true);showCard(id);return}
+  flashT=0;toned=id;post("tone",{id}).catch(()=>{})}
+function nudge(e,id){const d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];if(!d||!inRoom)return;e.preventDefault();
+  const at=placeOf(sp(id))||{x:.5,y:.5};place(id,{x:clamp(at.x+d[0]*.02),y:clamp(at.y+d[1]*.02)},400)}
+function dropZone(e,f){e.ondragover=v=>{if(!carry)return;v.preventDefault();e.classList.add("drop")};e.ondragleave=v=>{if(!e.contains(v.relatedTarget))e.classList.remove("drop")};
+  e.ondrop=v=>{if(!carry)return;v.preventDefault();e.classList.remove("drop");const c=carry;carry=null;document.body.classList.remove("carry");f(c,v)}}
+function room(st,on){
+  const ro=el("div","room"),tr=el("div","tray"),box=el("div"),out=on.filter(s=>!placeOf(s));
+  for(const s of on){const at=placeOf(s);if(!at)continue;const p=podFor(s);p.style.left=`calc(${EDGE.x}px + ${at.x} * (100% - ${2*EDGE.x}px))`;p.style.top=`calc(${EDGE.y}px + ${at.y} * (100% - ${2*EDGE.y+10}px))`;ro.append(p)}
+  if(out.length===on.length)ro.append(el("div","hint","This is your room. Drag the speakers in from below."));
+  dropZone(ro,(c,e)=>{const q=ro.getBoundingClientRect();place(c.id,{x:clamp((e.clientX-c.dx-q.left-EDGE.x)/(q.width-2*EDGE.x)),y:clamp((e.clientY-c.dy-q.top-EDGE.y)/(q.height-2*EDGE.y-10))})});
+  if(out.length){tr.append("Not placed yet. Click a speaker to hear it, then drag it to where the sound came from.");for(const s of out)box.append(podFor(s));tr.append(box)}
+  else{tr.classList.add("none");tr.append("Drop it here to take it out of the room.")}
+  dropZone(tr,c=>place(c.id,null));st.append(ro,tr)}
+function viewSwitch(){const w=el("div","vsw");for(const[v,n]of[[true,"Room"],[false,"Rows"]]){const b=el("button","ic quiet",n);b.setAttribute("aria-pressed",inRoom===v);b.onclick=()=>{inRoom=v;localStorage.setItem("chordus.view",v?"room":"rows");stage()};w.append(b)}return w}
 const tn=id=>{const t=S.tracks.find(t=>t.id===id);return t?t.name:id};
+const upOf=t=>t.parent&&S.tracks.find(x=>x.id===t.parent),muted=t=>t.mute||!!(upOf(t)&&upOf(t).mute);
 function stage(){
   const st=$("stage"),on=S.speakers.filter(s=>castOf(s.id));st.replaceChildren();
   if(!on.length){st.append(el("div","empty",S.speakers.length?"Nobody is on stage yet. Add speakers from the list on the right, then press Auto-cast.":"Looking for AirPlay speakers on your network…"));return}
+  st.append(viewSwitch());if(inRoom){room(st,on);return}
   const b=on.filter(s=>big(s.kind)).sort((x,y)=>(x.kind==="phantom"?-1:0)-(y.kind==="phantom"?-1:0)),m=on.filter(s=>!big(s.kind));
   if(b.length){const r=el("div","rowp");const o=[];b.forEach((s,i)=>i%2?o.unshift(s):o.push(s));o.forEach(s=>r.append(podFor(s)));st.append(r)}
   const per=m.length>11?Math.ceil(m.length/2):m.length;
   for(let i=0;i<m.length;i+=per){const r=el("div","rowp");m.slice(i,i+per).forEach(s=>r.append(podFor(s)));st.append(r)}}
 
 function lanes(){
-  const box=$("lanes");box.replaceChildren();
+  const box=$("lanes"),old={};for(const l of box.querySelectorAll(".lane"))old[l.dataset.id]=l.querySelector("canvas");box.replaceChildren();
   if(!S.tracks){const e=el("div","empty","No show found in "+S.showsDir+". Press New show from stems to make one, or pick Live above to split whatever this Mac plays."+(S.mac?" If macOS asked whether Chordus may open your Documents folder, allow it and start Chordus again.":""));e.style.margin="40px auto";box.append(e);return}
   const ru=el("div","ruler");ru.append(el("span"),el("canvas"));ru.lastChild.id="rul";box.append(ru);
   for(const t of S.tracks){
-    const l=el("div","lane"+(t.mute?" muted":"")+(t.parent?" kid":""));l.style.setProperty("--c",t.color||"#888");l.dataset.id=t.id;
+    const l=el("div","lane"+(muted(t)?" muted":"")+(t.parent?" kid":""));l.style.setProperty("--c",t.color||"#888");l.dataset.id=t.id;
     const inf=el("div","tinfo"),top=el("div","top");
     top.append(el("span","nm",t.name));
     const h=el("button","ic"+(listen===t.id?" on":""),listen===t.id?"Stop":"Listen");h.title="Play only this track, on this Mac";h.onclick=()=>toggleListen(t.id);
-    const mu=el("button","ic"+(t.mute?" on":""),t.mute?"Muted":"Mute");mu.onclick=()=>post("track",{id:t.id,mute:!t.mute});
+    const mu=el("button","ic"+(t.mute?" on":""),t.mute?"Muted":"Mute");mu.setAttribute("aria-label","Mute "+t.name);mu.setAttribute("aria-pressed",!!t.mute);mu.onclick=()=>post("track",{id:t.id,mute:!t.mute});if(!t.mute&&muted(t))mu.title=upOf(t).name+" is muted, and this is part of it";
     if(!isLive())top.append(h);top.append(mu);
     const g=el("input");g.type="range";g.min=-24;g.max=12;g.step=.5;g.value=t.gainDb;g.title="Track level: "+(t.gainDb>0?"+":"")+t.gainDb+" dB (double-click for 0)";g.setAttribute("aria-label",t.name+" level");g.style.width="64px";
-    g.onchange=()=>post("track",{id:t.id,gainDb:+g.value});g.ondblclick=()=>post("track",{id:t.id,gainDb:0});top.insertBefore(g,isLive()?mu:h);
+    const db=el("output","db"),ds=el("div","ds"),dbs=v=>{const n=v?(v>0?"+":"−")+Math.abs(v)+" dB":"";if(isLive())db.textContent=n;ds.textContent=[isLive()?"":n,t.desc].filter(Boolean).join(" · ")};ds.title=t.desc||"";dbs(t.gainDb);g.oninput=()=>dbs(+g.value);
+    g.onchange=()=>post("track",{id:t.id,gainDb:+g.value});g.ondblclick=()=>post("track",{id:t.id,gainDb:0});top.insertBefore(g,isLive()?mu:h);top.insertBefore(db,g);
     const ch=el("div","chips");
     for(const s of singers(t.id)){const c=el("span","chip");c.append(el("span","",s.name));const x=el("button","","×");x.setAttribute("aria-label","Take "+t.name+" off "+s.name);x.onclick=()=>take(s.id,t.id);c.append(x);ch.append(c)}
     const add=el("select");add.setAttribute("aria-label","Add a speaker to "+t.name);add.append(new Option("+ speaker",""));
     for(const s of S.speakers)if((s.online||castOf(s.id))&&!(castOf(s.id)&&castOf(s.id).tracks.includes(t.id)))add.append(new Option(s.name,s.id));
     add.onchange=()=>add.value&&give(add.value,t.id);ch.append(add);
-    inf.append(top,el("div","ds",t.desc||""),ch);inf.lastChild.previousSibling.title=t.desc||"";
-    const cv=el("canvas","wave");if(!isLive())cv.onclick=e=>{const r=cv.getBoundingClientRect();seek((e.clientX-r.left)/r.width*S.seconds)};
+    inf.append(top);if(!t.parent)inf.append(ds);inf.append(ch);
+    const cv=old[t.id]||el("canvas","wave");cv.onclick=isLive()?null:e=>{const r=cv.getBoundingClientRect();seek((e.clientX-r.left)/r.width*S.seconds)};
     const wb=el("div","wbox");wb.append(cv);l.append(inf,wb);
     l.ondragover=e=>{e.preventDefault();l.classList.add("drop")};l.ondragleave=()=>l.classList.remove("drop");
     l.ondrop=e=>{e.preventDefault();l.classList.remove("drop");const id=e.dataTransfer.getData("text/plain");if(sp(id))give(id,t.id)};
@@ -277,15 +370,24 @@ function drawLive(){
   const t=heard(),dpr=devicePixelRatio||1,hid=document.hidden;if(hid||performance.now()-lastLive<45)return;lastLive=performance.now();
   for(const l of document.querySelectorAll(".lane")){const c=l.querySelector("canvas"),w=c.clientWidth,h=c.clientHeight;if(!w)continue;
     if(c.width!==Math.round(w*dpr)||c.height!==Math.round(h*dpr)){c.width=Math.round(w*dpr);c.height=Math.round(h*dpr)}
-    const x=c.getContext("2d");x.setTransform(dpr,0,0,dpr,0,0);x.clearRect(0,0,w,h);if(t===null)continue;
-    const tr=S.tracks.find(t=>t.id===l.dataset.id),v=M[l.dataset.id];if(!v)continue;x.fillStyle=tr.color||"#888";const per=w/SPAN,on=singers(l.dataset.id).length>0;
-    for(let k=Math.floor(t-NOWAT*SPAN);k<t+(1-NOWAT)*SPAN;k++){const m=v.get(k)||0;if(m<.0008)continue;const y=Math.min(1,Math.pow(m*3.2,.55))*(h/2-5);x.globalAlpha=(k<=t?1:.45)*(on?1:.35);x.fillRect((k-t)*per+NOWAT*w,h/2-y,Math.max(1,per*.72),Math.max(1,y*2))}x.globalAlpha=1}
+    // All bars of a lane are drawn in two goes, heard and still to come. A lane without any stays as it is.
+    const v=t===null?null:M[l.dataset.id],per=w/SPAN,was=new Path2D(),next=new Path2D();let any=false;
+    if(v)for(let k=Math.floor(t-NOWAT*SPAN);k<t+(1-NOWAT)*SPAN;k++){const m=v.get(k)||0;if(m<.0008)continue;any=true;const y=Math.min(1,Math.pow(m*3.2,.55))*(h/2-5);(k<=t?was:next).rect((k-t)*per+NOWAT*w,h/2-y,Math.max(1,per*.72),Math.max(1,y*2))}
+    if(!any&&c.blank===c.width+"x"+c.height)continue;c.blank=any?"":c.width+"x"+c.height;
+    const x=c.getContext("2d");x.setTransform(dpr,0,0,dpr,0,0);x.clearRect(0,0,w,h);if(!any)continue;
+    const tr=S.tracks.find(t=>t.id===l.dataset.id),on=singers(l.dataset.id).length>0?1:.35;x.fillStyle=tr.color||"#888";
+    x.globalAlpha=on;x.fill(was);x.globalAlpha=.45*on;x.fill(next);x.globalAlpha=1}
   const cv=document.querySelector(".lane canvas"),n=$("nowline");if(cv&&n)n.style.left=cv.parentNode.offsetLeft+NOWAT*cv.clientWidth+"px"}
+function lfeNote(){
+  if(!S.tracks||isLive())return"";const q=S.tracks.filter(t=>{const on=singers(t.id);return on.length&&!t.mute&&on.every(s=>castOf(s.id).lfe)});
+  return q.length?"Only speakers with the LFE filter have "+q.map(t=>t.name).join(", ")+", so "+(q.length===1?"its":"their")+" higher part is silent. Add one more speaker to hear all of it.":""}
 function liveNote(){
   if(!isLive()||!S.live)return"";const q=S.live.status,o=[];
-  if(S.tracks&&S.speakers.some(s=>castOf(s.id)&&castOf(s.id).tracks.length)&&!singers("else").length)o.push("Everything else has no speaker, so stems nobody plays are silent. Give it one to hear the whole song.");
+  if(S.tracks&&S.speakers.some(s=>castOf(s.id)&&castOf(s.id).tracks.length)&&singers("else").every(s=>castOf(s.id).lfe))o.push("Everything else has no speaker"+(singers("else").length?" without the LFE filter":"")+", so stems nobody plays are silent. Give it one to hear the whole song.");
   if(S.phase==="playing"&&S.what==="live"){
-    if(q.busy>.88)o.push("The graphics chip is nearly full. Close other heavy apps or choose more delay.");
+    const top=DELAYS.find(v=>v>=q.best);
+    if(q.state==="ready"&&q.level&&q.level!=="best")o.push(!top?"This Mac is not fast enough for the cleanest splitting.":top>S.live.delay?"With "+top+" s of delay the stems get cleaner.":
+      "The graphics chip is busy with something else, so the stems are split "+(q.level==="quick"?"the quick way":"a little less cleanly")+" for the moment.");
     if(q.skipped>0||S.live.missed>40)o.push("Some moments were left out because the stems came too late. More delay helps.")}
   return o.join(" ")}
 function draw(){
@@ -305,34 +407,46 @@ function bufText(s){
   return""}
 function speakers(){
   const on=S.speakers.filter(s=>castOf(s.id)),off=S.speakers.filter(s=>!castOf(s.id));
-  $("cnt").textContent=on.length||"";
+  $("cnt").textContent=on.length||"";openAll();const bad=on.filter(s=>s.state==="error");$("lostb").hidden=!bad.length;$("lostb").textContent=bad.length+(bad.length===1?" problem":" problems");
   const nb=$("notes");nb.replaceChildren();
+  if(isLive()&&S.models){const q=S.models,gb=v=>Math.round(v/1e6)+" MB",n=el("div","note",q.busy?"Downloading the stem models: "+Math.floor(100*q.done/q.total)+"% of "+gb(q.total)+". You can use Chordus for shows meanwhile.":(q.error?"The stem models are not here yet. "+q.error[0].toUpperCase()+q.error.slice(1)+".":"Live takes the music apart with stem models that are not on this Mac yet. They are a one-time download of "+gb(q.total)+"."));
+    if(!q.busy){n.append(document.createElement("br"));const b=el("button","",q.error?"Try again":"Download the stem models");b.onclick=()=>post("models");n.append(b)}nb.append(n)}
   if(S.clockError){const n=el("div","note",S.clockError+" Until that clears, speakers use a less exact clock and some HomePods stay silent.");if(S.mac){n.append(document.createElement("br"));const b=el("button","","Start the clock as administrator");b.onclick=()=>post("clock-admin").then(()=>post("release"));n.append(b)}nb.append(n)}
   if(liveNote())nb.append(el("div","note",liveNote()));
+  if(lfeNote())nb.append(el("div","note",lfeNote()));
   if(S.netMs>90)nb.append(el("div","note","The speakers take "+S.netMs+" ms to answer, and under 40 is healthy."+(S.wifi?" This Mac is on Wi-Fi. Plug it into Ethernet before you film: every voice then crosses the Wi-Fi once instead of twice.":" Expect dropouts until that comes down.")));
   const box=$("cast");box.replaceChildren();
   for(const s of on){
-    const c=castOf(s.id),d=el("div","sp");d.dataset.id=s.id;
+    const c=castOf(s.id),d=el("div","sp"+(opened.has(s.id)?" open":"")),row=el("div","row"),tg=el("button","tg"),more=el("div","more");d.dataset.id=s.id;
     const top=el("div","top"),dot=el("span","dot "+s.state);dot.title={off:"Not connected",connecting:"Connecting",ready:"Connected",error:"Problem"}[s.state];
-    top.append(dot,el("span","nm",s.name),el("span","kd",s.kindName));
-    const say=el("button","ic","Say name");say.title="Makes this speaker say its own name";say.disabled=active();say.onclick=()=>post("identify",{id:s.id});
+    top.append(el("span","kd",s.kindName));
+    tg.append(dot,el("span","nm",s.name));if(isLive()&&c.pin)tg.append(el("span","pd","Pin"));tg.append(el("span","kd st",c.tracks.map(tn).join(", ")||"Nothing yet"));
+    tg.title=s.name+": "+(c.tracks.map(tn).join(", ")||"nothing yet");tg.setAttribute("aria-label",s.name+" details");tg.setAttribute("aria-expanded",opened.has(s.id));tg.onclick=()=>setOpen(s.id,!opened.has(s.id));row.append(tg);d.append(row);
+    const say=el("button","ic","Say name");say.title=(active()?"Press Stop first. ":"")+"Makes this speaker say its own name";say.disabled=active();say.onclick=()=>post("identify",{id:s.id});
     const rm=el("button","ic quiet","×");rm.setAttribute("aria-label","Take "+s.name+" off stage");rm.title="Take off stage";rm.onclick=()=>post("speaker",{id:s.id,on:false});
-    const ns=el("button","ic quiet","No sound?");ns.title="Tries four ways of playing on this speaker";ns.disabled=active();ns.onclick=()=>openTest(s.id);
-    top.append(say,rm);d.append(top);
+    const ns=el("button","ic quiet","No sound?");ns.title=(active()?"Press Stop first. ":"")+"Tries four ways of playing on this speaker";ns.disabled=active();ns.onclick=()=>openTest(s.id);
+    top.append(ns,say,rm);more.append(top);
     if(s.error)d.append(el("div","er",s.error));
     else if(s.paired)d.append(el("div","er","Half of a stereo pair. Unpair it in the Home app to give it its own voice."));
     if(s.state==="ready"&&s.tuning)d.append(el("div","kd","Lining up its clock…"));
     const bl=el("div","kd buf");bl.dataset.buf=s.id;bl.textContent=bufText(s);d.append(bl);
-    if(s.chosen)d.append(el("div","kd",({"own-light":"Loaded ahead, on its own clock","own":"Live and lossless, on its own clock","shared":"On the shared clock","ntp":"On the older clock, a little looser"})[s.mode]+" (picked in the sound test)"));
+    if(s.chosen)more.append(el("div","kd",({"own-light":"Loaded ahead, on its own clock","own":"Live and lossless, on its own clock","shared":"On the shared clock","ntp":"On the older clock, a little looser"})[s.mode]+" (picked in the sound test)"));
     if(s.gaps)d.append(el("div","er","Dropped out "+s.gaps+(s.gaps===1?" time":" times")+" (Wi-Fi)."));
     const ch=el("div","chips");
     for(const id of c.tracks){const x=el("span","chip");const t=S.tracks.find(t=>t.id===id);x.style.boxShadow="inset 3px 0 0 "+(t&&t.color||"#888");x.append(el("span","",tn(id)));const b=el("button","","×");b.setAttribute("aria-label","Remove "+tn(id));b.onclick=()=>take(s.id,id);x.append(b);ch.append(x)}
-    const add=el("select");add.setAttribute("aria-label","Add a track to "+s.name);add.append(new Option("+ track",""));for(const t of S.tracks||[])if(!c.tracks.includes(t.id))add.append(new Option(t.name,t.id));add.onchange=()=>add.value&&give(s.id,add.value);ch.append(add);d.append(ch);
-    const ctl=el("div","ctl"),v=el("input");v.type="range";v.min=0;v.max=100;v.value=c.volume;v.setAttribute("aria-label",s.name+" volume");const o=el("output","",c.volume);
+    const add=el("select");add.setAttribute("aria-label","Add a track to "+s.name);add.append(new Option("+ track",""));for(const t of S.tracks||[])if(!c.tracks.includes(t.id))add.append(new Option(t.name,t.id));add.onchange=()=>add.value&&give(s.id,add.value);ch.append(add);
+    if(isLive()&&(S.follow||c.pin)){const pn=el("button","ic pin"+(c.pin?" on":""),c.pin?"Pinned":"Pin");pn.setAttribute("aria-label","Pin "+s.name);pn.setAttribute("aria-pressed",!!c.pin);pn.title=c.pin?"Stays as it is. Press to let Chordus cast this speaker again.":"Keeps these stems on this speaker while Chordus casts the others";pn.onclick=()=>post("speaker",{id:s.id,pin:!c.pin});ch.append(pn)}
+    more.append(ch);
+    const v=el("input");v.type="range";v.min=0;v.max=100;v.value=c.volume;v.setAttribute("aria-label",s.name+" volume");const o=el("output","",c.volume);
     let vt=0;v.oninput=()=>{o.textContent=v.value;clearTimeout(vt);vt=setTimeout(()=>post("speaker",{id:s.id,volume:+v.value}),120)};
-    ctl.append(el("span","","Volume"),v,o);d.append(ctl);
+    v.title="Volume";row.append(v,o);
+    const lr=el("label","trim"),lf=el("select"),hz=c.lfe||0;lf.append(new Option("Off",0));
+    for(const f of [...new Set([60,80,100,120,150,200,250,hz])].filter(f=>f>0).sort((a,b)=>a-b))lf.append(new Option("below "+f+" Hz",f));lf.value=hz;
+    lf.setAttribute("aria-label",s.name+" LFE filter");lf.onchange=()=>{const v=+lf.value;lf.blur();post("speaker",{id:s.id,lfe:v})};
+    lr.title="Leaves this speaker only the low end, like a subwoofer. It plays underneath the others: they keep the whole sound of their tracks, so nothing goes missing."+(isLive()?" With just Everything else on it, it plays the low end of the whole song.":"");
+    lr.append(el("span","","LFE"),lf);
     const tr=el("label","trim"),ti=el("input");ti.type="number";ti.step=1;ti.min=-450;ti.max=450;ti.value=s.trimMs;ti.onchange=()=>post("speaker",{id:s.id,trimMs:+ti.value||0});
-    ti.title="Applies from the next start";const row=el("div");row.style.cssText="display:flex;align-items:center;justify-content:space-between";tr.append(el("span","","Delay"),ti,el("span","","ms from the next start"));row.append(tr,ns);d.append(row);
+    tr.title="In milliseconds. Applies from the next start";ti.setAttribute("aria-label",s.name+" delay in ms");const fine=el("div","fine");tr.append(el("span","","Delay"),ti,el("span","","ms"));fine.append(lr,tr);more.append(fine);d.append(more);
     box.append(d)}
   if(!on.length)box.append(el("div","empty","Add the speakers you are filming."));
   const rest=$("rest");rest.replaceChildren();
@@ -363,9 +477,12 @@ $("play").onclick=()=>{if(active())post("stop");else{if(listen!==null){aud.pause
 $("ready").onclick=()=>post("connect");$("sync").onclick=()=>post("sync");$("lights").onclick=()=>post("sync",{lights:true});$("rel").onclick=()=>post("release");
 $("vup").onclick=()=>post("volumes",{delta:5});$("vdn").onclick=()=>post("volumes",{delta:-5});
 $("scan").onclick=()=>post("scan");$("logb").onclick=()=>open("/api/log");
-$("quit").onclick=()=>fetch("/api/quit",{method:"POST"}).then(()=>{fails=9;$("gone").style.display="grid"});
+$("quit").onclick=()=>{if(active()&&!confirm("Quit Chordus? The music stops on every speaker."))return;fetch("/api/quit",{method:"POST"}).then(()=>{fails=9;$("gone").style.display="grid"})};
 $("glow").onchange=e=>{const v=e.target.value;e.target.blur();post("glow",{glow:v})};
 $("auto").onclick=()=>post("autocast",{ids:S.speakers.filter(s=>castOf(s.id)&&s.online).map(s=>s.id)});
+$("follow").onchange=e=>post("follow",{on:e.target.checked}).catch(()=>render());
+$("castnow").onclick=()=>post("castnow").then(()=>flash("The minis take over what is playing. You hear it in a few seconds.",true)).catch(()=>{});
+$("mback").onclick=()=>post("owncast",{back:true}).catch(()=>{});$("mkeep").onclick=()=>post("owncast",{}).catch(()=>{});
 $("allm").onclick=async()=>{for(const s of S.speakers.filter(s=>!castOf(s.id)&&s.kind==="mini"&&s.online))await post("speaker",{id:s.id})};
 $("shows").onchange=e=>{showDir=null;L={};post("open",{show:e.target.value})};
 $("imp").onclick=()=>{$("imsg").textContent="";$("dimp").showModal()};
@@ -376,20 +493,22 @@ $("igo").onclick=async e=>{e.preventDefault();const f=$("ifiles").files;if(!f.le
 $("addip").onclick=()=>{$("amsg").textContent="";$("dip").showModal()};
 $("ago").onclick=async e=>{e.preventDefault();const r=await fetch("/api/speaker/add",{method:"POST",body:JSON.stringify({address:$("aip").value.trim(),name:$("aname").value.trim()})}),j=await r.json();if(!r.ok){$("amsg").textContent=j.error;return}$("dip").close();poll()};
 addEventListener("keydown",e=>{if(e.code==="Space"&&!/INPUT|SELECT|BUTTON|TEXTAREA/.test(document.activeElement.tagName)&&!document.querySelector("dialog[open]")){e.preventDefault();$("play").click()}});
+// Only what changed is written, or the browser works out the page again for every frame.
+const put=(e,k,v)=>{const o=e.shown||(e.shown={});if(o[k]!==v){o[k]=v;k==="html"?e.innerHTML=v:k==="title"?e.title=v:e.style.setProperty(k,v)}};
 function frame(){
   requestAnimationFrame(frame);if(!S||!S.tracks)return;
-  if(isLive()){const q=S.live.status;$("time").innerHTML=S.live.delay+" s <small>behind this Mac"+(S.phase==="playing"&&q.latency?", split after "+q.latency.toFixed(1)+" s":"")+"</small>";drawLive();
+  if(isLive()){const q=S.live.status;const on=S.phase==="playing"&&q.latency;put($("time"),"html",S.live.delay+" s <small>behind this Mac"+(on&&q.level?", "+q.level+" splitting":"")+"</small>");put($("time"),"title",on?"The stems are ready "+q.latency.toFixed(1)+" s after the Mac plays them. The rest of the delay waits in the speakers.":"");drawLive();
     const k=heard();for(const p of document.querySelectorAll(".pod")){let lv=0,col=null;const c=castOf(p.dataset.id);
-      if(c)for(const id of c.tracks){const tr=S.tracks.find(x=>x.id===id);if(!tr)continue;col=col||tr.color;if(k===null||tr.mute)continue;const v=(M[id]&&M[id].get(Math.floor(k)))||0;if(v>lv){lv=v;col=tr.color}}
-      p.style.setProperty("--lv",Math.min(1,Math.pow(lv*3,.5)).toFixed(3));if(col)p.style.setProperty("--c",col)}
+      if(c)for(const id of c.tracks){const tr=S.tracks.find(x=>x.id===id);if(!tr)continue;col=col||tr.color;if(k===null||muted(tr))continue;const v=(M[id]&&M[id].get(Math.floor(k)))||0;if(v>lv){lv=v;col=tr.color}}
+      put(p,"--lv",Math.min(1,Math.pow(lv*3,.5)).toFixed(3));if(col)put(p,"--c",col)}
     return}
   const t=now(),show=t??cursor;
-  $("time").innerHTML=mm(show)+"."+Math.floor(show*10%10)+" <small>/ "+mm(S.seconds)+"</small>";
+  put($("time"),"title","");put($("time"),"html",mm(show)+"."+Math.floor(show*10%10)+" <small>/ "+mm(S.seconds)+"</small>");
   const lane=document.querySelector(".lane canvas"),hd=$("head"),mk=$("mark");
   if(lane&&hd){const x0=lane.parentNode.offsetLeft,w=lane.clientWidth;hd.style.left=x0+show/S.seconds*w+"px";hd.style.display=t===null?"none":"";mk.style.left=x0+cursor/S.seconds*w+"px"}
   for(const p of document.querySelectorAll(".pod")){let lv=0,col=null;const c=castOf(p.dataset.id);
     if(c)for(const id of c.tracks){const tr=S.tracks.find(x=>x.id===id);if(!tr)continue;col=col||tr.color;if(t===null||tr.mute||c.mute||(listen!==null&&listen!=="*"&&listen!==id))continue;const v=(L[id]||[])[Math.floor(t*10)]||0;if(v>lv){lv=v;col=tr.color}}
-    p.style.setProperty("--lv",Math.min(1,Math.pow(lv,.5)*1.1).toFixed(3));if(col)p.style.setProperty("--c",col)}}
+    put(p,"--lv",Math.min(1,Math.pow(lv,.5)*1.1).toFixed(3));if(col)put(p,"--c",col)}}
 frame();
 </script>
 </body>

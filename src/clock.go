@@ -42,6 +42,9 @@ func (c *clockDaemon) follows(ip string) bool {
 	return c.locked[c.clocks[ip]]
 }
 
+// clockPatience is how long the clock may take to come up.
+var clockPatience = 5 * time.Second
+
 var deafLine = regexp.MustCompile(`Receiver (\S+) probes our clock .*keeps announcing its own grandmaster`)
 
 func (c *clockDaemon) state() (bool, string) {
@@ -71,7 +74,7 @@ func (c *clockDaemon) start(engine string) bool {
 	c.cmd = cmd
 	c.mu.Unlock()
 
-	up := make(chan bool, 2)
+	up, gone := make(chan bool, 2), make(chan struct{})
 	go func() {
 		sc := bufio.NewScanner(pr)
 		for sc.Scan() {
@@ -107,12 +110,16 @@ func (c *clockDaemon) start(engine string) bool {
 			c.ready, c.cmd = false, nil
 		}
 		c.mu.Unlock()
+		close(gone)
 		up <- false
 	}()
 	ok := false
 	select {
 	case ok = <-up:
-	case <-time.After(5 * time.Second):
+	case <-time.After(clockPatience):
+		// It must not come up later and keep the ports from the next one.
+		cmd.Process.Kill()
+		<-gone
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -38,6 +39,8 @@ type Cast struct {
 	Tracks []string `json:"tracks"`
 	Volume int      `json:"volume"`
 	Mute   bool     `json:"mute,omitempty"`
+	LFE    int      `json:"lfe,omitempty"`  // Hz: plays only what is below this, underneath the others
+	Pin    bool     `json:"pin,omitempty"`  // stays as it is while the others are cast by ear
 	Name   string   `json:"name,omitempty"` // last seen name, for speakers that are offline
 	Kind   string   `json:"kind,omitempty"`
 }
@@ -47,11 +50,14 @@ type Show struct {
 	Name   string           `json:"name"`
 	Tracks []*Track         `json:"tracks"`
 	Cast   map[string]*Cast `json:"cast"`
-	Glow   string           `json:"glow,omitempty"`  // Sound Glow: empty for voice colours, "eye", "off"
-	Live   bool             `json:"live,omitempty"`  // no song: the stems of what this Mac plays
-	Delay  float64          `json:"delay,omitempty"` // live: seconds the speakers are behind
+	Glow   string           `json:"glow,omitempty"`   // Sound Glow: empty for voice colours, "eye", "off"
+	Live   bool             `json:"live,omitempty"`   // no song: the stems of what this Mac plays
+	Delay  float64          `json:"delay,omitempty"`  // live: seconds the speakers are behind
+	Follow bool             `json:"follow,omitempty"` // live: keep casting by what plays
+	Mine   map[string]*Cast `json:"mine,omitempty"`   // the cast made by hand, while Chordus has put its own in place
 
 	file string // where it is saved, when that is not show.json in dir
+	rev  int    // counts changes of levels and mutes
 
 	dir    string
 	frames int64
@@ -256,11 +262,21 @@ func (sh *Show) mixInto(out []float64, from int64, ids []string, shared map[stri
 	return from < sh.frames
 }
 
-// sharing counts how many speakers carry each track.
-func (sh *Show) sharing() map[string]int {
+// sharing counts how many speakers carry each track. Speakers with the LFE filter do not
+// count: they play underneath, and the others go on as if they were not there.
+func (sh *Show) sharing() map[string]int { return sh.count(false) }
+
+// sharingFor is what one speaker's own level goes by: the voices for a voice, and for a
+// speaker with the LFE filter the others that have one too.
+func (sh *Show) sharingFor(id string) map[string]int {
+	c := sh.Cast[id]
+	return sh.count(c != nil && c.LFE > 0)
+}
+
+func (sh *Show) count(low bool) map[string]int {
 	n := map[string]int{}
 	for _, c := range sh.Cast {
-		if c.Mute {
+		if c.Mute || (c.LFE > 0) != low {
 			continue
 		}
 		for _, t := range c.Tracks {
@@ -272,8 +288,16 @@ func (sh *Show) sharing() map[string]int {
 
 // headroom is the gain (never above 1) that keeps a speaker's own mix from clipping.
 // It adds up the tracks' peaks tenth by tenth of a second, so it is instant and never
-// too optimistic.
-func (sh *Show) headroom(ids []string, shared map[string]int) float64 {
+// too optimistic. With the LFE filter on, only the low end counts.
+func (sh *Show) headroom(ids []string, shared map[string]int, lfe int) float64 {
+	if lfe > 0 {
+		part := make([]float64, sh.frames)
+		sh.mixInto(part, 0, ids, shared)
+		if peak := lowPeak(part, lfe); peak > 32000 {
+			return 32000 / peak
+		}
+		return 1
+	}
 	var sum []float64
 	for _, id := range ids {
 		t := sh.track(id)
@@ -437,10 +461,42 @@ func splitSpeakers(on []castSpeaker) (big, small []castSpeaker) {
 // autoCast hands the tracks out: basses to the big speakers, voices to the minis.
 // Solo tracks stay on one speaker; with speakers to spare, the ensemble doubles up.
 func (sh *Show) autoCast(on []castSpeaker) {
-	if sh.Live {
-		sh.liveCast(on)
-		return
+	var low, full []castSpeaker
+	for _, s := range on {
+		if c := sh.Cast[s.id]; c != nil && c.LFE > 0 {
+			low = append(low, s)
+		} else {
+			full = append(full, s)
+		}
 	}
+	if len(full) == 0 {
+		full, low = low, nil
+	}
+	if sh.Live {
+		sh.liveCast(full)
+	} else {
+		sh.showCast(full)
+	}
+	// Speakers with the LFE filter come on top of that, with the low end of the whole song.
+	var under []string
+	for _, t := range sh.Tracks {
+		if sh.Live && t.ID == restID || t.Role == "bass" && !sh.Live {
+			under = append(under, t.ID)
+		}
+	}
+	if under == nil {
+		for _, t := range sh.Tracks {
+			under = append(under, t.ID)
+		}
+	}
+	give := map[string][]string{}
+	for _, s := range low {
+		give[s.id] = slices.Clone(under)
+	}
+	sh.setCast(low, give)
+}
+
+func (sh *Show) showCast(on []castSpeaker) {
 	big, small := splitSpeakers(on)
 	var bass, voice, effect []*Track
 	for _, t := range sh.Tracks {

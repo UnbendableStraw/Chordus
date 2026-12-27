@@ -58,9 +58,10 @@ func (f *biquad) step(x float64) float64 {
 	return y
 }
 
-// passFilter is a second-order low-pass, or high-pass, with the edge at hz.
-func passFilter(hz float64, high bool) biquad {
-	s, c := math.Sincos(2 * math.Pi * hz / rate)
+// passFilter is a second-order low-pass, or high-pass, with the edge at hz, for sound
+// with that many samples per second.
+func passFilter(hz, samples float64, high bool) biquad {
+	s, c := math.Sincos(2 * math.Pi * hz / samples)
 	a := s / math.Sqrt2
 	n := 1 + a
 	k := (1 - c) / 2 / n
@@ -82,7 +83,7 @@ func bandFilter(hz float64) biquad {
 
 func newGlowDrive() *glowDrive {
 	return &glowDrive{ref: glowFloor, slow: glowFloor - glowRange,
-		bass: passFilter(180, false), mid: bandFilter(800), top: passFilter(3500, true)}
+		bass: passFilter(180, rate, false), mid: bandFilter(800), top: passFilter(3500, rate, true)}
 }
 
 // write puts a mono block (in 16-bit units) out as left and right. ahead is the same
@@ -129,18 +130,31 @@ func (g *glowDrive) write(b []byte, mix, ahead []float64, amount float64) {
 
 // tones writes mix from sample at on, with the tones gliding to low and high.
 func (g *glowDrive) tones(b []byte, at int, mix []float64, low, high float64) {
+	// Both sines are turned on from sample to sample, and begin anew from their phase with
+	// every block, so nothing adds up.
+	const stepL, stepH = 2 * math.Pi * 20 / rate, 2 * math.Pi * 14000 / rate
+	sl, cl := math.Sincos(g.pl)
+	sh, ch := math.Sincos(g.ph)
 	for i, v := range mix {
 		k := float64(i) / float64(len(mix))
-		s := (g.low+(low-g.low)*k)*math.Sin(g.pl) + (g.high+(high-g.high)*k)*math.Sin(g.ph)
-		g.pl = math.Mod(g.pl+2*math.Pi*20/rate, 2*math.Pi)
-		g.ph = math.Mod(g.ph+2*math.Pi*14000/rate, 2*math.Pi)
+		s := (g.low+(low-g.low)*k)*sl + (g.high+(high-g.high)*k)*sh
+		sl, cl = sl*turnL.cos+cl*turnL.sin, cl*turnL.cos-sl*turnL.sin
+		sh, ch = sh*turnH.cos+ch*turnH.sin, ch*turnH.cos-sh*turnH.sin
 		m := clip(v)
 		room := max(0, glowTop-math.Abs(float64(m)))
 		d := clip(max(-room, min(room, s*32768)))
 		putLR(b, at+i, m+d, m-d)
 	}
+	g.pl = math.Mod(g.pl+stepL*float64(len(mix)), 2*math.Pi)
+	g.ph = math.Mod(g.ph+stepH*float64(len(mix)), 2*math.Pi)
 	g.low, g.high = low, high
 }
+
+type turned struct{ sin, cos float64 }
+
+func turnBy(hz float64) turned { s, c := math.Sincos(2 * math.Pi * hz / rate); return turned{s, c} }
+
+var turnL, turnH = turnBy(20), turnBy(14000)
 
 func putLR(b []byte, i int, l, r int16) {
 	b[i*4], b[i*4+1] = byte(l), byte(uint16(l)>>8)

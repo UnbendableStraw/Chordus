@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -29,7 +30,7 @@ type Live struct {
 	changed chan struct{}
 	cmd     *exec.Cmd
 	in      io.WriteCloser
-	stems   []string // the last one is the whole mix
+	stems   []string // pieces that add up to the whole mix
 	index   map[string]int
 	ring    [][]float32
 	end     int64 // stems are in up to this sample
@@ -38,14 +39,19 @@ type Live struct {
 	err     string
 	missed  int64 // blocks that had to be left out because their stems came too late
 	log     []string
-	levels  [][]float32 // per stem, one value for every tenth of a second, a ring too
+	levels  [][]float32          // per stem, one value for every tenth of a second, a ring too
+	arrive  func(from, to int64) // called when stems are in, before anybody can take them
+	tmp     []float32            // room for blend, used with the lock held
 }
 
 type liveStatus struct {
 	State   string   `json:"state"`             // off, loading, ready, error
 	Text    string   `json:"text,omitempty"`    //
 	Model   string   `json:"model,omitempty"`   // what does the splitting
-	StepMS  float64  `json:"stepMs,omitempty"`  // time the model takes for one step
+	Level   string   `json:"level,omitempty"`   // how thoroughly: best, good or quick
+	Need    float64  `json:"need,omitempty"`    // the shortest delay this Mac can keep up with
+	Best    float64  `json:"best,omitempty"`    // the shortest one for the best splitting
+	StepMS  float64  `json:"stepMs,omitempty"`  // time the chip takes for one step
 	Busy    float64  `json:"busy,omitempty"`    // share of the time it is at work
 	Latency float64  `json:"latency,omitempty"` // seconds until a sound is taken apart
 	Skipped float64  `json:"skipped,omitempty"` // seconds left out because the model fell behind
@@ -60,27 +66,54 @@ const (
 	levelRing   = 400
 	liveGuard   = 700 // ms before its moment that a block has to leave for the speaker
 	minLiveWait = 3.0
-	maxLiveWait = 15.0
-	defLiveWait = 5.0
+	maxLiveWait = 20.0
+	defLiveWait = 12.0
 )
 
 func newLive(helper []string) *Live {
 	return &Live{helper: helper, changed: make(chan struct{}), st: liveStatus{State: "off"}}
 }
 
-// findHelper looks for the splitter next to the app.
-func findHelper(exe string) []string {
+// findHelper looks for the splitter inside the app, then next to it. An app that was
+// moved to Applications, or that macOS runs from a hidden place after a download, has
+// nothing next to it. The models are too big for the app: when they are not beside the
+// splitter they are in the support folder.
+func findHelper(exe, support string) []string {
+	try := func(live string) []string {
+		py, sc := filepath.Join(live, "python", "bin", "python3"), filepath.Join(live, "split", "live.py")
+		if !isFile(sc) || !isFile(py) {
+			return nil
+		}
+		cmd := []string{py, "-I", "-B", sc}
+		if !isFile(filepath.Join(live, "model", "model.json")) {
+			cmd = append(cmd, "--model", filepath.Join(support, "model"))
+		}
+		return cmd
+	}
 	dir := filepath.Dir(exe)
+	if cmd := try(filepath.Join(filepath.Dir(dir), "Resources", "live")); cmd != nil {
+		return cmd
+	}
 	for range 5 {
-		py, sc := filepath.Join(dir, "live", "python", "bin", "python3"), filepath.Join(dir, "live", "split", "live.py")
-		if _, err := os.Stat(sc); err == nil {
-			if _, err := os.Stat(py); err == nil {
-				return []string{py, "-I", "-B", sc}
-			}
+		if cmd := try(filepath.Join(dir, "live")); cmd != nil {
+			return cmd
 		}
 		dir = filepath.Dir(dir)
 	}
 	return nil
+}
+
+func isFile(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && !st.IsDir()
+}
+
+// modelsMissing names the folder the helper expects its models in when they are not there.
+func modelsMissing(helper []string) string {
+	if i := slices.Index(helper, "--model"); i >= 0 && i+1 < len(helper) && !isFile(filepath.Join(helper[i+1], "model.json")) {
+		return helper[i+1]
+	}
+	return ""
 }
 
 func (l *Live) update(f func()) {
@@ -101,7 +134,11 @@ func (l *Live) start(delay float64) error {
 	}
 	if len(l.helper) == 0 {
 		l.mu.Unlock()
-		return errors.New("the stem splitter is missing. It belongs in a folder named live next to the Chordus app")
+		return errors.New("the stem splitter is missing from this copy of Chordus")
+	}
+	if modelsMissing(l.helper) != "" {
+		l.mu.Unlock()
+		return errors.New("Live needs its stem models first. Press Download the stem models")
 	}
 	cmd := exec.Command(l.helper[0], append(append([]string{}, l.helper[1:]...), "--delay", fmt.Sprint(delay))...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -113,7 +150,7 @@ func (l *Live) start(delay float64) error {
 		return err
 	}
 	l.cmd, l.in, l.err, l.missed, l.end = cmd, in, "", 0, 0
-	l.st = liveStatus{State: "loading", Text: "Loading the stem model…"}
+	l.st = liveStatus{State: "loading", Text: "Loading the stem models and timing this Mac…"}
 	l.mu.Unlock()
 	var rd sync.WaitGroup
 	rd.Add(2)
@@ -149,14 +186,18 @@ func (l *Live) tell(m map[string]any) {
 
 // stop gives the Mac its sound back.
 func (l *Live) stop() {
-	l.mu.Lock()
-	cmd, in := l.cmd, l.in
-	l.mu.Unlock()
-	l.update(func() { l.st = liveStatus{State: "off"}; l.in = nil })
+	var cmd *exec.Cmd
+	var in io.WriteCloser
+	l.update(func() {
+		cmd, in = l.cmd, l.in
+		l.st, l.in = liveStatus{State: "off"}, nil
+	})
 	if cmd == nil {
 		return
 	}
-	in.Close()
+	if in != nil { // nil when somebody else is stopping it already
+		in.Close()
+	}
 	if !l.wait(3*time.Second, nil, func() bool { return l.cmd != cmd }) {
 		cmd.Process.Kill()
 		l.wait(2*time.Second, nil, func() bool { return l.cmd != cmd })
@@ -250,13 +291,12 @@ func (l *Live) readStems(r io.Reader) {
 		if _, err := io.ReadFull(br, raw[:k*n*4]); err != nil {
 			break
 		}
-		l.update(func() {
-			if k != len(l.ring) {
-				return
-			}
-			for ; l.end < at; l.end++ { // a hole: the model fell behind here
+		l.mu.Lock()
+		from, end := l.end, max(l.end, at+int64(n))
+		if k == len(l.ring) {
+			for i := from; i < at; i++ { // a hole: the model fell behind here
 				for s := range l.ring {
-					l.ring[s][l.end%liveRing] = 0
+					l.ring[s][i%liveRing] = 0
 				}
 			}
 			for s := range l.ring {
@@ -265,9 +305,7 @@ func (l *Live) readStems(r io.Reader) {
 					ring[(at+int64(i))%liveRing] = math.Float32frombits(le.Uint32(row[i*4:]))
 				}
 			}
-			from := l.end
-			l.end = at + int64(n)
-			for t := from / levelStep; (t+1)*levelStep <= l.end; t++ {
+			for t := from / levelStep; (t+1)*levelStep <= end; t++ {
 				for s := range l.ring {
 					var sum float64
 					for i := t * levelStep; i < (t+1)*levelStep; i += 3 {
@@ -277,7 +315,16 @@ func (l *Live) readStems(r io.Reader) {
 					l.levels[s][t%levelRing] = float32(math.Sqrt(sum / (levelStep / 3)))
 				}
 			}
-		})
+		}
+		ok := k == len(l.ring)
+		l.mu.Unlock()
+		if !ok {
+			continue
+		}
+		if l.arrive != nil {
+			l.arrive(from, end)
+		}
+		l.update(func() { l.end = end })
 	}
 	io.Copy(io.Discard, r)
 }
@@ -290,7 +337,7 @@ const restID = "else"
 
 // The stems Chordus offers. A stem with a parent is part of that parent's sound.
 var liveStems = []liveStem{
-	{"vocal", "", "Vocals", "#ff6b5b", "voice", "Every voice. Lead and backing come out of it when they have a speaker of their own."},
+	{"vocal", "", "Vocals", "#ff6b5b", "voice", "Every voice, minus lead and backing when they have a speaker of their own."},
 	{"lead-vocal", "vocal", "Lead vocal", "#ff4b3a", "voice", ""},
 	{"back-vocal", "vocal", "Backing vocals", "#ff9d8a", "voice", ""},
 	{"drums", "", "Drums", "#f2b84b", "voice", "The whole kit, minus the parts that have a speaker of their own."},
@@ -350,73 +397,81 @@ func liveShow(file string) (*Show, error) {
 	return sh, nil
 }
 
-// weights says how much of every stem (and of the whole mix, under "mix") one speaker
-// gets. All speakers together get the mix, whatever is assigned: a part with a speaker
-// of its own is taken out of its parent, and what nobody has goes to Everything else.
-func (sh *Show) weights(id string, shared map[string]int) map[string]float64 {
+// The splitter hands over pieces that add up to the whole mix and never overlap: every
+// part on its own, what is left of a stem beside its parts, and what is left of the mix.
+//
+// stands lists the pieces a stem stands for: itself, those of its parts that no speaker
+// has, and for Everything else all the stems no speaker has. So nothing plays twice and
+// nothing gets lost, whatever is assigned. A muted stem is nowhere.
+//
+// The level and the mute of a group count for its parts too, wherever they play.
+func (sh *Show) stands(t *Track, has func(id string) bool) []*Track {
+	out := []*Track{t}
+	free := func(parent string) {
+		for _, k := range sh.Tracks {
+			if k.Parent == parent && !k.Mute && !has(k.ID) {
+				out = append(out, k)
+			}
+		}
+	}
+	if t.ID != restID {
+		free(t.ID)
+		return out
+	}
+	for _, k := range sh.Tracks {
+		if k.Parent == "" && k.ID != restID && !k.Mute && !has(k.ID) {
+			out = append(out, k)
+			free(k.ID)
+		}
+	}
+	return out
+}
+
+func (sh *Show) muted(t *Track) bool {
+	up := sh.track(t.Parent)
+	return t.Mute || up != nil && up.Mute
+}
+
+func (sh *Show) gain(t *Track) float64 {
+	if up := sh.track(t.Parent); up != nil {
+		return dbGain(t.GainDB + up.GainDB)
+	}
+	return dbGain(t.GainDB)
+}
+
+// weights says how much of every piece one speaker gets.
+func (sh *Show) weights(id string) map[string]float64 {
 	w := map[string]float64{}
 	c := sh.Cast[id]
 	if c == nil {
 		return w
 	}
+	mine, all := sh.sharingFor(id), sh.sharing()
+	has := func(t string) bool { return all[t] > 0 }
+	if c.LFE > 0 { // underneath the others: only what it plays already is not added again
+		has = func(t string) bool { return slices.Contains(c.Tracks, t) }
+	}
 	for _, t := range c.Tracks {
 		tr := sh.track(t)
-		if tr == nil || tr.Mute {
+		if tr == nil || sh.muted(tr) {
 			continue
 		}
-		g := dbGain(tr.GainDB)
-		if n := shared[t]; n > 1 {
+		g := 1.0
+		if n := mine[t]; n > 1 {
 			g /= math.Sqrt(float64(n))
 		}
-		if t != restID {
-			w[t] += g
-			for _, k := range sh.Tracks {
-				if k.Parent == t && shared[k.ID] > 0 {
-					w[k.ID] -= g
-				}
-			}
-			continue
+		if t == restID {
+			g *= dbGain(tr.GainDB)
 		}
-		w["mix"] += g
-		for _, k := range sh.Tracks {
-			if k.ID != restID && shared[k.ID] > 0 && (k.Parent == "" || shared[k.Parent] == 0) {
-				w[k.ID] -= g
+		for _, k := range sh.stands(tr, has) {
+			if k.ID == restID {
+				w[k.ID] += g
+			} else {
+				w[k.ID] += g * sh.gain(k)
 			}
 		}
 	}
 	return w
-}
-
-// follow keeps one speaker in step with the wall clock: its own crystal runs a little
-// fast or slow, and over an hour that adds up to an echo. late is how far it is behind,
-// in samples; the answer is the shift to use now, one sample at a time.
-type follow struct {
-	shift int64
-	hist  []float64
-}
-
-func (f *follow) step(late float64, ok bool) (from, to int64) {
-	from = f.shift
-	if ok {
-		if f.hist = append(f.hist, late); len(f.hist) > 200 { // about five seconds
-			f.hist = f.hist[1:]
-		}
-		m := median(f.hist)
-		if d := m - float64(f.shift); len(f.hist) >= 40 && math.Abs(d) > 4 {
-			f.shift += int64(math.Copysign(1, d))
-		}
-	}
-	return from, f.shift
-}
-
-func median(v []float64) float64 {
-	c := append([]float64(nil), v...)
-	for i := 1; i < len(c); i++ {
-		for j := i; j > 0 && c[j] < c[j-1]; j-- {
-			c[j], c[j-1] = c[j-1], c[j]
-		}
-	}
-	return c[len(c)/2]
 }
 
 // liveSource feeds each speaker its stems from `from` seconds on the live timeline.
@@ -429,17 +484,19 @@ func (p *Player) liveSource(from float64) source {
 		var old map[string]float64
 		mix, ahead := make([]float64, 1024), make([]float64, 1024)
 		light := p.drive(id)
+		turn := newTurns(int(p.seats.Add(1)))
 		gain, open := 1.0, false
+		var low lowEnd // for speakers with the LFE filter
+		lfe, was := -1, make([]float64, 1024)
 		return func(n int64, b []byte) bool {
 			p.mu.Lock()
 			sh, s := p.show, p.sessions[id]
-			var w map[string]float64
-			due, react := float64(p.startMS), 0.0
-			if sh != nil && sh.Live {
-				w, react = sh.weights(id, sh.sharing()), sh.reaction()
+			due, react, on := float64(p.startMS), 0.0, sh != nil && sh.Live && len(p.score) > 0
+			if on {
+				react = sh.reaction()
 			}
 			p.mu.Unlock()
-			if w == nil {
+			if !on {
 				return false
 			}
 			c := at + n - shift
@@ -456,20 +513,70 @@ func (p *Player) liveSource(from float64) source {
 			if s != nil {
 				late, ok = s.lateness()
 			}
+			hurried := f.far
 			a, z := f.step(late*rate/1e6, ok)
+			if f.far && !hurried {
+				how := "easing"
+				if a-z > followFast {
+					how = "putting"
+				}
+				log.Printf("%s is %.0f ms off; %s it back into step", s.sp.Name, math.Abs(late/1000-float64(a)*1000/rate), how)
+			}
 			need := c + 1024 + max(a, z) + 2
+			if lfe > 0 {
+				need += lfeReach
+			}
 			leave := time.UnixMilli(int64(due + float64(c)*1000/rate - liveGuard))
+			// Who plays what in these stems may only be decided when they are here.
+			asked := time.Now()
 			have := l.wait(time.Until(leave), stop, func() bool { return l.end >= need+1024 })
+			if have {
+				now := time.Now()
+				pause(turn.next(now, leave.Sub(now)+liveGuard*time.Millisecond, now.Sub(asked) > 20*time.Millisecond), stop)
+			}
+			w, hz := p.role(id, c+1024)
+			if hz > 0 && lfe <= 0 {
+				need += lfeReach
+				have = l.wait(time.Until(leave), stop, func() bool { return l.end >= need+1024 })
+			}
 			select {
 			case <-stop:
 				return false
 			default:
 			}
+			if lfe < 0 {
+				lfe = hz
+			}
 			// What comes too late is left out, softly; the timeline never moves.
 			l.mu.Lock()
 			some := l.end >= need
 			if some {
-				l.blend(mix, c, a, z, old, w)
+				// part is this speaker's sound with the filter at hz, its weights going from
+				// one set to the other over the length of a block.
+				part := func(out []float64, hz int, from, to map[string]float64) {
+					if hz == 0 {
+						l.blend(out, c, a, z, from, to)
+						return
+					}
+					low.block(out, c, hz, func(dst []float64, at int64) {
+						clear(dst)
+						if len(dst) == len(out) {
+							l.blend(dst, at, a, z, from, to)
+						} else {
+							l.blend(dst, at, a, a, to, to)
+						}
+					})
+				}
+				if (hz > 0) == (lfe > 0) {
+					part(mix, hz, old, w)
+				} else { // the filter comes in, or goes, over the length of this block
+					clear(was)
+					part(was, lfe, old, old)
+					low = lowEnd{}
+					part(mix, hz, w, w)
+					glide(mix, was)
+				}
+				lfe = hz
 				if light != nil { // as far ahead as the splitter is
 					clear(ahead)
 					l.blend(ahead, c+min(glowLead, l.end-need), a, z, old, w)
@@ -527,26 +634,35 @@ func (l *Live) blend(out []float64, c, a, z int64, old, w map[string]float64) {
 	if old == nil {
 		old = w
 	}
-	oldest := l.end - liveRing + 1
+	first, more := min(a, z), max(a-z, z-a) // moving from a to z takes in a few samples more
+	if n := len(out) + int(more) + 1; len(l.tmp) < n {
+		l.tmp = make([]float32, n)
+	}
+	v := l.tmp[:len(out)+int(more)+1]
 	add := func(id string, from, to float64) {
 		i, ok := l.index[id]
 		if !ok || (from == 0 && to == 0) {
 			return
 		}
-		ring := l.ring[i]
-		at := func(n int64) float64 {
-			if n < 0 || n < oldest || n >= l.end {
-				return 0
+		l.piece(v, i, c+first)
+		if a == z && from == to { // nearly always
+			for k := range out {
+				out[k] += float64(v[k]) * from
 			}
-			return float64(ring[n%liveRing])
+			return
 		}
 		for k := range out {
 			x := float64(k) / float64(len(out))
-			v := at(c + int64(k) + a)
-			if a != z {
-				v = v*(1-x) + at(c+int64(k)+z)*x
+			u := float64(v[k])
+			if more > followFast { // a jump: from one place to the other
+				u = float64(v[k+int(a-first)])*(1-x) + float64(v[k+int(z-first)])*x
+			} else if a != z { // read a little faster or slower, between the samples
+				at := float64(k) + float64(a-first) + float64(z-a)*x
+				n := int(at)
+				p := at - float64(n)
+				u = float64(v[n])*(1-p) + float64(v[n+1])*p
 			}
-			out[k] += v * (from + (to-from)*x)
+			out[k] += u * (from + (to-from)*x)
 		}
 	}
 	for id, g := range w {
@@ -559,39 +675,43 @@ func (l *Live) blend(out []float64, c, a, z int64, old, w map[string]float64) {
 	}
 }
 
-// level returns every track's loudness for tenths first..first+n of the live timeline,
-// the way it is played: without the parts that went to other speakers.
+// piece copies stem i from sample n on, silence where there is nothing (any more, or yet).
+// Call with the lock held.
+func (l *Live) piece(dst []float32, i int, n int64) {
+	clear(dst)
+	from, to := max(n, 0, l.end-liveRing+1), min(n+int64(len(dst)), l.end)
+	for from < to {
+		m := copy(dst[from-n:to-n], l.ring[i][from%liveRing:])
+		from += int64(m)
+	}
+}
+
+// trackLevels returns every track's loudness for tenths first..first+n of the live
+// timeline, the way it is played: with the parts no other speaker has.
 func (l *Live) trackLevels(sh *Show, first, n int64) map[string][]float32 {
 	shared := sh.sharing()
+	has := func(t string) bool { return shared[t] > 0 }
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	out := map[string][]float32{}
 	last := l.end/levelStep - 1
 	for _, t := range sh.Tracks {
-		id := t.ID
-		if id == restID {
-			id = "mix"
+		var in [][]float32
+		for _, k := range sh.stands(t, has) {
+			if i, ok := l.index[k.ID]; ok {
+				in = append(in, l.levels[i])
+			}
 		}
-		i, ok := l.index[id]
-		if !ok {
+		if in == nil {
 			continue
 		}
 		row := make([]float32, 0, n)
 		for k := first; k < first+n && k <= last; k++ {
-			if k < 0 || k <= last-levelRing {
-				row = append(row, 0)
-				continue
-			}
-			v := float64(l.levels[i][k%levelRing])
-			e := v * v
-			for _, o := range sh.Tracks { // energies, close enough for a meter
-				if o.ID != restID && shared[o.ID] > 0 && (o.Parent == t.ID || t.ID == restID && (o.Parent == "" || shared[o.Parent] == 0)) {
-					x := float64(l.levels[l.index[o.ID]][k%levelRing])
-					e -= x * x
+			e := 0.0
+			if k >= 0 && k > last-levelRing {
+				for _, v := range in { // energies, close enough for a meter
+					e += float64(v[k%levelRing]) * float64(v[k%levelRing])
 				}
-			}
-			if e < v*v*0.004 {
-				e = 0
 			}
 			row = append(row, float32(math.Round(math.Sqrt(e)*2000)/2000))
 		}
@@ -618,6 +738,7 @@ func (p *Player) playLive(run int) {
 	p.mu.Lock()
 	p.what, p.from = "live", 0
 	delay := p.show.Delay
+	p.newScore()
 	p.mu.Unlock()
 	p.setPhase("connecting", fmt.Sprintf("Connecting to %d speakers…", len(ids)))
 	if err := p.live.start(delay); err != nil { // it loads while the speakers connect
@@ -663,11 +784,10 @@ func (p *Player) playLive(run int) {
 			return
 		}
 	}
-	// A slower Mac needs more time than was asked for: a step's worth of sound, the step
-	// itself, and something left over for the way to the speakers.
+	// A slower Mac needs more time than was asked for.
 	st, _ := p.live.status()
-	if need := math.Ceil(2*(1.55+2.18*st.StepMS/1000)) / 2; need > delay && need <= maxLiveWait {
-		log.Printf("this Mac takes %.0f ms per step, so the delay goes from %g to %g s", st.StepMS, delay, need)
+	if need := math.Ceil(2*st.Need) / 2; need > delay && need <= maxLiveWait {
+		log.Printf("this Mac needs %.1f s to split, so the delay goes from %g to %g s", st.Need, delay, need)
 		delay = need
 		p.mu.Lock()
 		if p.show != nil && p.show.Live {
@@ -698,6 +818,7 @@ func (p *Player) playLive(run int) {
 	// Whoever did not make it is brought in by watch, even if that is everybody.
 	p.setPhase("playing", "")
 	go p.watch(run, forever)
+	go p.stagehand(run)
 	go p.diary.watch(func() bool { return p.stale(run) }, p.howSpeakersDo)
 	go p.guardLive(run)
 }
