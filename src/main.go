@@ -32,7 +32,7 @@ import (
 //go:embed ui
 var uiFS embed.FS
 
-const version = "1.8.2"
+const version = "1.8.3"
 
 // liveKey is what the page calls the show that has no song.
 const liveKey = "*live*"

@@ -21,6 +21,9 @@ const (
 	driftSpan  = time.Minute
 	driftLeast = 8 // reports before it says anything
 	driftShare = 0.35
+
+	driftLately = 15 * time.Second
+	latelyLeast = 5 // the engine reports every two seconds once everything is loaded
 )
 
 func (d *drift) add(t time.Time, us float64) {
@@ -43,6 +46,27 @@ func (d *drift) now(t time.Time) (float64, bool) {
 		return 0, false
 	}
 	return d.low, true
+}
+
+// lately is for a show, where nobody can wait a minute: what is loaded cannot be put right
+// any more. It looks at the last seconds only, while the network calms down and the
+// readings get better, and tells how far they still differ.
+func (d *drift) lately(t time.Time) (us, spread float64, ok bool) {
+	n := len(d.late)
+	from := n
+	for from > 0 && t.Sub(d.at[from-1]) <= driftLately {
+		from--
+	}
+	if n-from < latelyLeast || t.Sub(d.at[n-1]) > 6*time.Second {
+		return 0, 0, false
+	}
+	v := slices.Clone(d.late[from:])
+	slices.Sort(v)
+	low := v[len(v)/5]
+	if v[len(v)/2]-low > followJump*1e6/rate {
+		return 0, 0, false // they are of two minds, and a wrong jump would be heard
+	}
+	return low, v[len(v)*4/5] - low, true
 }
 
 // follow keeps one speaker in step with the wall clock: its own crystal runs a little fast

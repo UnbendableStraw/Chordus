@@ -25,13 +25,19 @@ const (
 
 var errGone = errors.New("the speaker connection ended")
 
+// pipe is this end of a pipe to the engine.
+type pipe interface {
+	io.WriteCloser
+	SetWriteDeadline(time.Time) error
+}
+
 // session is one running cliairplay process: one speaker, one audio feed.
 type session struct {
 	sp   Speaker
 	mode string
 	cmd  *exec.Cmd
-	in   *os.File // audio, engine's stdin
-	ctl  *os.File // command pipe
+	in   pipe // audio, engine's stdin
+	ctl  pipe // commands
 	fifo string
 
 	mu       sync.Mutex
@@ -74,7 +80,10 @@ type session struct {
 	used     bool // something was fed since the last flush
 	log      []string
 
-	late drift // how far it is behind the wall clock by its own clock, while it plays
+	late     drift  // how far it is behind the wall clock by its own clock, while it plays
+	steps    []step // the shifts of what it was sent, while a show plays
+	sounds   int64  // when the feed's first sample is heard, once that is settled
+	starting bool   // a start is being arranged, so the network has to stay quiet
 
 	volMu    sync.Mutex // one volume at a time, in order
 	feedMu   sync.Mutex
@@ -436,11 +445,11 @@ func (s *session) command(lines ...string) error {
 	s.mu.Lock()
 	gone := s.gone
 	s.mu.Unlock()
-	if gone {
+	if gone || s.ctl == nil {
 		return errGone
 	}
 	s.ctl.SetWriteDeadline(time.Now().Add(2 * time.Second))
-	_, err := s.ctl.WriteString(strings.Join(lines, "\n") + "\n")
+	_, err := io.WriteString(s.ctl, strings.Join(lines, "\n")+"\n")
 	return err
 }
 
@@ -478,6 +487,7 @@ func (s *session) feed(src func(stop <-chan struct{}) func(n int64, b []byte) bo
 	s.feedStop, s.feedDone = stop, done
 	s.update(func() {
 		s.used, s.loaded, s.ahead, s.held, s.late, s.dry, s.queued = true, 0, 0, false, drift{}, time.Time{}, 0
+		s.sounds, s.steps = 0, nil
 	})
 	s.in.SetWriteDeadline(time.Time{})
 	fill := src(stop)
@@ -543,8 +553,10 @@ func (s *session) park() {
 func (s *session) deep() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return strings.HasPrefix(s.kind, "buffered")
+	return s.isDeep()
 }
+
+func (s *session) isDeep() bool { return strings.HasPrefix(s.kind, "buffered") }
 
 // hold starts loading the feed into the speaker without playing it.
 func (s *session) hold() error {
@@ -554,11 +566,19 @@ func (s *session) hold() error {
 
 // release plays what hold loaded, its first sample audible at atMS.
 func (s *session) release(atMS int64) (int64, error) {
-	return s.begin(fmt.Sprintf("START_UNIX_MS=%d", atMS), "ACTION=RELEASE")
+	return s.sound(s.begin(fmt.Sprintf("START_UNIX_MS=%d", atMS), "ACTION=RELEASE"))
 }
 
 func (s *session) start(atMS int64) (int64, error) {
-	return s.begin(fmt.Sprintf("START_UNIX_MS=%d", atMS), "ACTION=START")
+	return s.sound(s.begin(fmt.Sprintf("START_UNIX_MS=%d", atMS), "ACTION=START"))
+}
+
+// sound notes when the speaker starts to be heard.
+func (s *session) sound(atMS int64, err error) (int64, error) {
+	if err == nil {
+		s.update(func() { s.sounds = atMS })
+	}
+	return atMS, err
 }
 
 func (s *session) begin(cmds ...string) (int64, error) {

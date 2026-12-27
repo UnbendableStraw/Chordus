@@ -61,7 +61,8 @@ type Player struct {
 	castLog   []string
 	lastCrash time.Time
 	diary     netDiary
-	seats     atomic.Int64 // live: feeds so far, so that each gets its own turn
+	seats     atomic.Int64 // feeds so far, so that each gets its own turn
+	rush      rush
 }
 
 func (p *Player) setPhase(phase, msg string) {
@@ -326,8 +327,8 @@ type feed struct {
 }
 
 const (
-	loadGoal  = 20000 // ms every speaker should hold before the group starts
-	loadFloor = 5000  // enough when a speaker takes no more
+	loadGoal  = int64(headStart/time.Millisecond) - 1000 // ms every speaker should hold before the group starts
+	loadFloor = 5000                                     // enough when a speaker takes no more
 )
 
 // prepare gives one session its part and, where the speaker can hold it, starts
@@ -419,6 +420,10 @@ func (p *Player) load(run int, live []*session, total int64) []*session {
 // launch gets every session its part and starts them all on one instant.
 // It returns when the sound begins to be scheduled, or with an error.
 func (p *Player) launch(ss []*session, cold bool, run int, f feed) (int64, error) {
+	for _, s := range ss {
+		s.update(func() { s.starting = true })
+		defer s.update(func() { s.starting = false })
+	}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var live []*session
@@ -446,6 +451,9 @@ func (p *Player) launch(ss []*session, cold bool, run int, f feed) (int64, error
 	wg.Wait()
 	if !p.stale(run) {
 		live = p.load(run, live, f.ms)
+		if f.part != nil {
+			p.calm(run, live)
+		}
 	}
 	if p.stale(run) {
 		return 0, errStopped
@@ -628,17 +636,27 @@ func (p *Player) drive(id string) *glowDrive {
 // assignments are read as the audio goes out, so changes reach a playing show.
 func (p *Player) showSource(from float64) source {
 	at := int64(from * rate)
-	return func(id string, _ <-chan struct{}) func(int64, []byte) bool {
+	return func(id string, stop <-chan struct{}) func(int64, []byte) bool {
 		p.mu.Lock()
-		sh := p.show
+		sh, s := p.show, p.sessions[id]
 		p.mu.Unlock()
 		mix, ahead := make([]float64, 1024), make([]float64, 1024)
+		var tmp []float64
+		var f follow
+		turn := newPace(int(p.seats.Add(1)))
 		light := p.drive(id)
 		shift := int64(preRoll) + p.trimFrames(id)
 		var room float64
 		var roomFor string
 		var low lowEnd
 		return func(n int64, b []byte) bool {
+			var a, z int64
+			if s != nil {
+				var on bool
+				if a, z, on = p.pacing(s, n, turn, &f, stop); !on {
+					return false
+				}
+			}
 			p.mu.Lock()
 			var ids []string
 			lfe := 0
@@ -662,14 +680,21 @@ func (p *Player) showSource(from float64) source {
 				room, roomFor = min(r, 1), key
 			}
 			// Nothing before the chosen start: what falls there stays silent.
-			more := at+n-shift < sh.frames
+			more := at+n-shift+a < sh.frames
+			read := func(dst []float64, at int64) { sh.mixInto(dst, at, ids, shared) }
 			if lfe > 0 {
-				low.block(mix, at+n-shift, lfe, func(dst []float64, at int64) { sh.mixInto(dst, at, ids, shared) })
+				low.block(mix, at+n-shift, lfe, func(dst []float64, at int64) {
+					if len(dst) == len(mix) {
+						slide(dst, at, a, z, &tmp, read)
+					} else {
+						read(dst, at+a)
+					}
+				})
 			} else {
-				sh.mixInto(mix, at+n-shift, ids, shared)
+				slide(mix, at+n-shift, a, z, &tmp, read)
 			}
 			if light != nil {
-				sh.mixInto(ahead, at+n-shift+glowLead, ids, shared)
+				read(ahead, at+n-shift+a+glowLead)
 			}
 			react := sh.reaction()
 			p.mu.Unlock()
@@ -1035,6 +1060,7 @@ func (p *Player) howSpeakersDo() string {
 		ms   int64
 	}
 	var all []one
+	var off []string // in shows: how far each one is out of step
 	quiet := 0
 	for _, id := range ids {
 		s := p.sessions[id]
@@ -1047,6 +1073,9 @@ func (p *Player) howSpeakersDo() string {
 			quiet++
 		}
 		all = append(all, one{s.sp.Name, s.answerMS})
+		if ms, ok := s.astray(time.Now()); ok && p.what == "show" {
+			off = append(off, fmt.Sprintf("%s %.0f", s.sp.Name, ms))
+		}
 		s.mu.Unlock()
 	}
 	if len(all) == 0 {
@@ -1062,6 +1091,9 @@ func (p *Player) howSpeakersDo() string {
 	}
 	if quiet > 0 {
 		out += fmt.Sprintf("; %d of %d quiet", quiet, len(ids))
+	}
+	if len(off) > 0 {
+		out += "; ms behind: " + strings.Join(off, ", ")
 	}
 	return out
 }
@@ -1080,6 +1112,8 @@ func (p *Player) join(run int, s *session, end time.Time) {
 		lead = time.Duration(3000+min(5000, 3*s.answerMS)) * time.Millisecond
 		s.mu.Unlock()
 	}
+	s.update(func() { s.starting = true })
+	defer s.update(func() { s.starting = false })
 	for range 3 {
 		s.mu.Lock()
 		used := s.used

@@ -137,3 +137,41 @@ func TestBlendJumps(t *testing.T) {
 		}
 	}
 }
+
+// In a show a few odd readings must not move a speaker, even right after the start. When
+// it really is far off, that shows within some seconds.
+func TestLatelyOdd(t *testing.T) {
+	t0 := time.Unix(1000, 0)
+	var d drift
+	i := 0
+	add := func(n int, ms float64) {
+		for range n {
+			i++
+			d.add(t0.Add(time.Duration(i)*time.Second/2), ms*1000)
+		}
+	}
+	look := func() (float64, bool) {
+		us, _, ok := d.lately(t0.Add(time.Duration(i) * time.Second / 2))
+		return us / 1000, ok
+	}
+	add(latelyLeast-1, -20)
+	if _, ok := look(); ok {
+		t.Error("too few readings to go by")
+	}
+	add(1, 300)
+	if ms, ok := look(); !ok || ms != -20 {
+		t.Error("one late reading of five:", ms, ok)
+	}
+	d, i = drift{}, 0
+	add(3, -20)
+	add(2, -400)
+	if ms, ok := look(); ok {
+		t.Error("two early readings of five were believed:", ms)
+	}
+	d, i = drift{}, 0
+	add(30, 0)
+	add(17, -110)
+	if ms, ok := look(); !ok || ms != -110 {
+		t.Error("a speaker that is really off:", ms, ok)
+	}
+}

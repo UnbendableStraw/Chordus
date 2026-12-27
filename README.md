@@ -34,9 +34,9 @@ You need a Mac with Apple silicon and macOS 14.2 or newer.
 4. Press **Auto-cast**. Drag a pod onto a track, or use the menus, to change who sings what.
 5. Press **Say name** on a speaker to hear which one it is.
 6. Press **Get speakers ready**, then **Sync check**. Every speaker clicks once a second. If one lags, give it a negative Delay (in ms). If one is early, give it a positive one.
-7. Press **Play on speakers**. Once the song is loaded, the first sound comes about 2 seconds later. Click anywhere on the timeline to start from there. Space bar plays and stops.
+7. Press **Play on speakers**. The first sound comes about 10 to 12 seconds later, once every speaker holds the beginning and the network is quiet. Click anywhere on the timeline to start from there. Space bar plays and stops.
 
-**Get speakers ready** also loads the song into every speaker. Each card shows how much its speaker holds. Wait until they all say "The whole song is loaded", and Wi-Fi trouble during the take no longer matters. After Stop, the song loads again for the next take.
+**Get speakers ready** also loads the whole song into every speaker. Each card shows how much its speaker holds. Wait until they all say "The whole song is loaded": then Play starts in about 2 seconds, and Wi-Fi trouble during the take no longer matters. After Stop, the song loads again for the next take.
 
 Volume sliders work at once. Changing a track's level, or who sings it, sends that part again, so those speakers pause for a few seconds and come back in step.
 
@@ -150,13 +150,15 @@ Every speaker holds a few seconds of sound, so short hiccups pass unheard. In Li
 
 - Speakers that run dry are let go and come back by themselves, at the right place in the song. If the network has room for only some of them, those keep playing and the rest wait.
 - The page says how many are quiet. It also says when the slow part is between this Mac and the router.
-- **Connection log** has a network section. Every ten seconds it notes how fast the router answers, the Mac's Wi-Fi channel, signal and speed, and the three slowest speakers.
+- **Connection log** has a network section. Every ten seconds it notes how fast the router answers, the Mac's Wi-Fi channel, signal and speed, and the three slowest speakers. In a show it also notes how many milliseconds each speaker is behind.
 
 What helps most: connect the Mac with an Ethernet cable. Over Wi-Fi, all sound for all speakers has to cross the air twice, first from the Mac and then to the speakers.
 
 ## How it keeps time
 
 A HomePod that is not part of a stereo pair keeps its own clock and plays silence for a sender that insists on another one. Chordus reads each HomePod's clock and tells it when to start in its own time. Other speakers, such as a Phantom, take the clock Chordus runs.
+
+On busy Wi-Fi those clocks are hard to read. So a show starts only when the network has calmed down, 15 seconds after loading at the latest. While it plays, Chordus keeps checking each speaker and eases it back into step.
 
 ## If something is off
 
@@ -198,9 +200,11 @@ To run the tests: `cd src && go test .`
 
 ## Changelog
 
-### 1.8.2
+### 1.8.3
 
-- In shows, speakers start closer together when the network is busy. The AirPlay engine no longer takes a late clock message for a change of the clock.
+- Shows start together on busy Wi-Fi too: every speaker gets the beginning of the song first, and Chordus waits for the network to calm down. The first sound comes about 10 to 12 seconds after Play, or about 2 if the whole song is loaded already.
+- In shows, as in Live, speakers that are out of step are put right while they play.
+- The AirPlay engine no longer takes late clock messages for a change of the clock.
 
 ### 1.8.1
 
