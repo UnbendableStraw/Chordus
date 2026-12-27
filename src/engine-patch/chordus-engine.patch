@@ -463,3 +463,81 @@ diff -ru a/src/cliairplay.c b/src/cliairplay.c
          case 'D': cfg.dacp_id = optarg; break;
          case 'R': cfg.active_remote = optarg; break;
          case 'C': cfg.cmdpipe = optarg; break;
+diff -ru a/src/ap2_ptp_offset.c b/src/ap2_ptp_offset.c
+--- a/src/ap2_ptp_offset.c	2026-12-27 00:36:54
++++ b/src/ap2_ptp_offset.c	2026-12-27 00:36:54
+@@ -12,7 +12,8 @@
+ void ap2_ptp_offset_fold(struct ap2_ptp_offset *o, int64_t sample, uint64_t rx_ns)
+ {
+     uint64_t elapsed = rx_ns > o->last_rx_ns ? rx_ns - o->last_rx_ns : 0;
+-    if (!o->valid || elapsed > AP2_PTP_OFFSET_STEP_TIME_NS) {
++    if (!o->valid || elapsed > AP2_PTP_OFFSET_HOLD_TIME_NS ||
++        (elapsed > AP2_PTP_OFFSET_STEP_TIME_NS && o->ns - sample > AP2_PTP_OFFSET_BIG_STEP_NS)) {
+         *o = (struct ap2_ptp_offset){
+             .valid = true, .ns = sample, .peak_ns = sample, .last_rx_ns = rx_ns };
+         return;
+@@ -44,7 +45,10 @@
+         o->low_best_ns = sample;
+     } else {
+         if (sample > o->low_best_ns) o->low_best_ns = sample;
+-        if (rx_ns - o->low_since_ns >= AP2_PTP_OFFSET_STEP_TIME_NS) {
++        uint64_t need = o->ns - o->low_best_ns > AP2_PTP_OFFSET_BIG_STEP_NS
++                            ? AP2_PTP_OFFSET_STEP_TIME_NS
++                            : AP2_PTP_OFFSET_HOLD_TIME_NS;
++        if (rx_ns - o->low_since_ns >= need) {
+             o->ns = o->peak_ns = o->low_best_ns;
+             o->low_since_ns = 0;
+         }
+diff -ru a/src/ap2_ptp_offset.h b/src/ap2_ptp_offset.h
+--- a/src/ap2_ptp_offset.h	2026-12-27 00:36:54
++++ b/src/ap2_ptp_offset.h	2026-12-27 00:36:54
+@@ -36,6 +36,12 @@
+  * closer to it, are a step back of the remote clock, not late Syncs. */
+ #define AP2_PTP_OFFSET_STEP_NS        20000000LL         /* 20 ms */
+ #define AP2_PTP_OFFSET_STEP_TIME_NS   2000000000ULL      /* 2 s */
++/* A busy network can hold every Sync back by 20 to 100 ms for as long as it is busy,
++ * and swallow some. That looks like a small step back, so one smaller than this has to
++ * last HOLD_TIME, and the estimate survives a silence that long. A clock that stood
++ * still or started again is further off, and is taken after STEP_TIME as before. */
++#define AP2_PTP_OFFSET_BIG_STEP_NS    500000000LL        /* 0.5 s */
++#define AP2_PTP_OFFSET_HOLD_TIME_NS   60000000000ULL     /* 60 s */
+ /* A sample this far above the highest level taken so far needs a second one
+  * within STEP_TIME that reads as high. */
+ #define AP2_PTP_OFFSET_JUMP_NS        1000000LL          /* 1 ms */
+diff -ru a/tests/test_ap2_ptp_offset.c b/tests/test_ap2_ptp_offset.c
+--- a/tests/test_ap2_ptp_offset.c	2026-12-27 00:36:54
++++ b/tests/test_ap2_ptp_offset.c	2026-12-27 00:36:54
+@@ -135,6 +135,25 @@
+     assert(o.ns == -3000 * MS);
+ }
+ 
++static int64_t behind_a_busy_network(int i)
++{
++    return 40 * MS + behind_beacons(i);
++}
++
++static void test_a_busy_network_is_not_a_step_back(void)
++{
++    struct ap2_ptp_offset o = {0};
++    uint64_t now = 1000 * MS;
++    run(&o, &now, 40, 0, 0, on_time);
++    /* 35 s of Syncs that are all late, with 3 s of none at all among them */
++    int64_t worst = run(&o, &now, 100, 0, 0, behind_a_busy_network);
++    now += 3000 * MS;
++    int64_t after = run(&o, &now, 156, 0, 0, behind_a_busy_network);
++    assert(worst <= 4 * MS && after <= 4 * MS);
++    run(&o, &now, 3, 0, 0, on_time);
++    assert(o.ns == 0);
++}
++
+ static void test_restart_takes_the_first_sample(void)
+ {
+     struct ap2_ptp_offset o = {0};
+@@ -153,6 +172,7 @@
+     test_small_step_back_is_followed_at_the_drift_rate();
+     test_step_back_is_taken_once_it_persists();
+     test_step_back_is_taken_at_once_after_a_silence();
++    test_a_busy_network_is_not_a_step_back();
+     test_restart_takes_the_first_sample();
+     printf("test_ap2_ptp_offset: all tests passed\n");
+     return 0;

@@ -198,6 +198,10 @@ To run the tests: `cd src && go test .`
 
 ## Changelog
 
+### 1.8.2
+
+- In shows, speakers start closer together when the network is busy. The AirPlay engine no longer takes a late clock message for a change of the clock.
+
 ### 1.8.1
 
 - Speakers that ran low on sound in Live fill up again. In 1.8 they could stay at about 4 seconds in hand.
@@ -229,7 +233,7 @@ To run the tests: `cd src && go test .`
 
 - **AirPlay engine:** [cliairplay](https://github.com/music-assistant/airplay-cli) v0.5.34 from Music Assistant, with changes for Chordus (loading ahead, held starts, patience with slow speakers, fuller packets). GPL-3.0. The changes are in `src/engine-patch/`, the licences in `src/engine-licence/`.
 - **Stem models,** converted to half precision:
-  - every stem: [MVSep Mega 53-stem BS-RoFormer](https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/tag/v1.0.21) by ZFTurbo and MVSep, MIT licence, cut down to the 21 stems used here
+  - every stem: [MVSep Mega 53-stem BS-RoFormer](https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/tag/v1.0.21) by ZFTurbo and MVSep, MIT licence ([the author's statement](https://github.com/ZFTurbo/Music-Source-Separation-Training/issues/245), text in `src/engine-licence/stem-model-MIT.txt`), cut down to the 21 stems used here
   - voices: [BS-RoFormer ft1](https://huggingface.co/anvuew/BS-RoFormer) by anvuew, GPL-3.0
   - lead vocal: [karaoke BS-RoFormer](https://huggingface.co/anvuew/karaoke_bs_roformer) by anvuew, GPL-3.0
 - **Live mode** also runs on Apple's [MLX](https://github.com/ml-explore/mlx) and captures the Mac's sound with [catap](https://github.com/sbetko/catap), both MIT licence. The full list is in [live/README.md](live/README.md).
